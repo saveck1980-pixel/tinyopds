@@ -3,6 +3,10 @@ name: Build and Release
 on:
   release:
     types: [created]
+  # A fork build: pushing a version tag builds the executables and creates the release
+  push:
+    tags:
+      - 'v*'
   # Rebuild the executables of an existing release from master and replace them (no new release is created)
   workflow_dispatch:
     inputs:
@@ -52,9 +56,10 @@ jobs:
           sha256sum TinyOPDS/bin/Release/TinyOPDS.exe TinyOPDSCLI/bin/Release/TinyOPDSCLI.exe
 
       - name: Upload release assets
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ github.ref_name }}
           files: |
             TinyOPDS/bin/Release/TinyOPDS.exe
             TinyOPDSCLI/bin/Release/TinyOPDSCLI.exe
