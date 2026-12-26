@@ -363,15 +363,15 @@
     <EmbeddedResource Include="..\TinyOPDS\Resources\reader\reader-themes.css">
       <Link>Resources\reader\reader-themes.css</Link>
     </EmbeddedResource>
+    <EmbeddedResource Include="..\TinyOPDS\Resources\library.ico">
+      <Link>Resources\library.ico</Link>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\TinyOPDS\Resources\reader\reader.css">
       <Link>Resources\reader\reader.css</Link>
     </EmbeddedResource>
   </ItemGroup>
   <!-- ============== CONTENT FILES ============== -->
   <ItemGroup>
-    <Content Include="..\TinyOPDS\Resources\library.ico">
-      <Link>Resources\library.ico</Link>
-    </Content>
     <Content Include="TinyOPDS.ico" />
   </ItemGroup>
   <!-- ============== BUILD CONFIGURATION ============== -->

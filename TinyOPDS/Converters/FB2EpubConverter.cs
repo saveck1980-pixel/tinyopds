@@ -155,9 +155,12 @@ namespace TinyOPDS
                         AddChapterFile(archive, chapter);
                     }
 
-                    // Add images
+                    // Add images (the cover is written by AddCoverImage below; adding it here too made a duplicate ZIP entry)
+                    string coverId = GetCoverImageId();
                     foreach (var image in images)
                     {
+                        if (!string.IsNullOrEmpty(coverId) && image.Id == coverId)
+                            continue;
                         AddImageFile(archive, image);
                     }
 
@@ -719,12 +722,8 @@ namespace TinyOPDS
                 string extension = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetExtension(detected) : GetImageExtension(contentType);
                 string mimeType = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetMimeType(detected) : GetImageMimeType(contentType);
 
-                // Check if the ID already has an extension
-                string fileName = href;
-                if (!HasImageExtension(fileName))
-                {
-                    fileName = $"{href}.{extension}";
-                }
+                // The file name extension must match the real image format (FB2 often lies in content-type)
+                string fileName = GetNormalizedImageFileName(href, detected, extension);
 
                 return new CoverImageInfo
                 {
@@ -853,12 +852,8 @@ namespace TinyOPDS
                             string extension = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetExtension(detected) : GetImageExtension(contentType);
                             string mimeType = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetMimeType(detected) : GetImageMimeType(contentType);
 
-                            // Check if the ID already has an extension
-                            string fileName = id;
-                            if (!HasImageExtension(fileName))
-                            {
-                                fileName = $"{id}.{extension}";
-                            }
+                            // Check if the ID already has an extension; replace a wrong one (WebP named .jpg)
+                            string fileName = GetNormalizedImageFileName(id, detected, extension);
 
                             imageFileNames[id] = fileName;
 
@@ -879,6 +874,44 @@ namespace TinyOPDS
             }
 
             return images;
+        }
+
+        private string GetNormalizedImageFileName(string id, DetectedImageFormat detected, string extension)
+        {
+            if (string.IsNullOrEmpty(id)) return id;
+
+            if (!HasImageExtension(id))
+                return id + "." + extension;
+
+            // Keep the existing extension unless the real format proves it wrong
+            if (detected == DetectedImageFormat.Unknown)
+                return id;
+
+            string currentExtension = Path.GetExtension(id).ToLowerInvariant();
+            bool matches;
+            switch (detected)
+            {
+                case DetectedImageFormat.Jpeg:
+                    matches = currentExtension == ".jpg" || currentExtension == ".jpeg";
+                    break;
+                case DetectedImageFormat.Tiff:
+                    matches = currentExtension == ".tif" || currentExtension == ".tiff";
+                    break;
+                case DetectedImageFormat.Webp:
+                    matches = currentExtension == ".webp";
+                    break;
+                case DetectedImageFormat.Png:
+                    matches = currentExtension == ".png";
+                    break;
+                case DetectedImageFormat.Gif:
+                    matches = currentExtension == ".gif";
+                    break;
+                default:
+                    return id;
+            }
+
+            if (matches) return id;
+            return id.Substring(0, id.Length - currentExtension.Length) + "." + extension;
         }
 
         private string GetImageFileName(string id)

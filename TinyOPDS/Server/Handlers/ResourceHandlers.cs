@@ -30,9 +30,21 @@ namespace TinyOPDS.Server
             try
             {
                 string iconName = Path.GetFileName(request);
-                string resourceName = Assembly.GetExecutingAssembly().GetName().Name + ".Resources." + iconName;
+                string resourceRoot = Assembly.GetExecutingAssembly().GetName().Name + ".Resources.";
+                string resourceName = resourceRoot + iconName;
 
-                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+                Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+                if (stream == null || stream.Length == 0)
+                {
+                    // OPDS feeds refer to several category icons that are not shipped as separate files
+                    if (iconName == "authors.ico" || iconName == "genres.ico" ||
+                        iconName == "series.ico" || iconName == "books.ico")
+                    {
+                        stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceRoot + "library.ico");
+                    }
+                }
+
+                using (stream)
                 {
                     if (stream != null && stream.Length > 0)
                     {
