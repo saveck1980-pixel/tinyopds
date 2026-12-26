@@ -219,8 +219,8 @@ namespace TinyOPDS.Data
                 archiveName = FileName.Substring(0, atIndex);
             }
 
-            // Pattern for numbered FB2 archives: fb2-NNNNNN-NNNNNN.zip
-            var match = Regex.Match(archiveName, @"fb2-(\d+)-(\d+)\.zip", RegexOptions.IgnoreCase);
+            // Pattern for numbered FB2 archives: fb2-NNNNNN-NNNNNN.zip or .7z
+            var match = Regex.Match(archiveName, @"fb2-(\d+)-(\d+)\.(?:zip|7z)", RegexOptions.IgnoreCase);
             if (match.Success)
             {
                 // Return the ending number as priority

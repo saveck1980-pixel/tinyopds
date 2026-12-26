@@ -29,6 +29,7 @@ namespace TinyOPDS
         private readonly XNamespace opfNs = "http://www.idpf.org/2007/opf";
         private readonly XNamespace dcNs = "http://purl.org/dc/elements/1.1/";
         private readonly XNamespace xlinkNs = "http://www.w3.org/1999/xlink";
+        private readonly Dictionary<string, string> imageFileNames = new Dictionary<string, string>();
 
         /// <summary>
         /// Convert FB2 stream to EPUB stream in memory
@@ -105,9 +106,9 @@ namespace TinyOPDS
                     // Add container.xml
                     AddContainer(archive);
 
-                    // Extract chapters and images
-                    var chapters = ExtractChapters();
+                    // Extract images first: chapters reference image file names with their real extension
                     var images = ExtractImages();
+                    var chapters = ExtractChapters();
 
                     // Check if we need to generate cover
                     bool coverGenerated = false;
@@ -712,19 +713,24 @@ namespace TinyOPDS
             if (binary != null)
             {
                 var contentType = binary.Attribute("content-type")?.Value ?? "image/jpeg";
+                byte[] data = null;
+                try { data = Convert.FromBase64String(binary.Value); } catch { }
+                DetectedImageFormat detected = ImageFormatDetector.Detect(data);
+                string extension = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetExtension(detected) : GetImageExtension(contentType);
+                string mimeType = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetMimeType(detected) : GetImageMimeType(contentType);
 
                 // Check if the ID already has an extension
                 string fileName = href;
                 if (!HasImageExtension(fileName))
                 {
-                    fileName = $"{href}.{GetImageExtension(contentType)}";
+                    fileName = $"{href}.{extension}";
                 }
 
                 return new CoverImageInfo
                 {
                     FileName = fileName,
-                    MimeType = GetImageMimeType(contentType),
-                    Extension = GetImageExtension(contentType)
+                    MimeType = mimeType,
+                    Extension = extension
                 };
             }
 
@@ -822,6 +828,7 @@ namespace TinyOPDS
         private List<ImageInfo> ExtractImages()
         {
             var images = new List<ImageInfo>();
+            imageFileNames.Clear();
 
             if (fb2Xml == null) return images;
 
@@ -840,18 +847,26 @@ namespace TinyOPDS
                         byte[] data = Convert.FromBase64String(binary.Value);
                         if (data.Length > 0)
                         {
+                            // FB2 files often carry a wrong content-type (WebP labelled as image/jpeg):
+                            // determine the real format from the signature
+                            DetectedImageFormat detected = ImageFormatDetector.Detect(data);
+                            string extension = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetExtension(detected) : GetImageExtension(contentType);
+                            string mimeType = detected != DetectedImageFormat.Unknown ? ImageFormatDetector.GetMimeType(detected) : GetImageMimeType(contentType);
+
                             // Check if the ID already has an extension
                             string fileName = id;
                             if (!HasImageExtension(fileName))
                             {
-                                fileName = $"{id}.{GetImageExtension(contentType)}";
+                                fileName = $"{id}.{extension}";
                             }
+
+                            imageFileNames[id] = fileName;
 
                             images.Add(new ImageInfo
                             {
                                 Id = id,
                                 FileName = fileName,
-                                MimeType = GetImageMimeType(contentType),
+                                MimeType = mimeType,
                                 Data = data
                             });
                         }
@@ -864,6 +879,14 @@ namespace TinyOPDS
             }
 
             return images;
+        }
+
+        private string GetImageFileName(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            string fileName;
+            if (imageFileNames.TryGetValue(id, out fileName)) return fileName;
+            return HasImageExtension(id) ? id : id + ".jpg";
         }
 
         private string ExtractTitle(XElement element)
@@ -942,13 +965,7 @@ namespace TinyOPDS
                         if (!string.IsNullOrEmpty(href))
                         {
                             href = href.TrimStart('#');
-                            // Check if already has extension
-                            if (!HasImageExtension(href))
-                            {
-                                string ext = GetImageExtension("image/jpeg");
-                                href = $"{href}.{ext}";
-                            }
-                            html.AppendLine($"<img src=\"{href}\" alt=\"\"/>");
+                            html.AppendLine($"<img src=\"{GetImageFileName(href)}\" alt=\"\"/>");
                         }
                         break;
 
@@ -1020,13 +1037,7 @@ namespace TinyOPDS
                             string imgHref = GetImageHref(elem);
                             if (!string.IsNullOrEmpty(imgHref))
                             {
-                                imgHref = imgHref.TrimStart('#');
-                                // Check if already has extension
-                                if (!HasImageExtension(imgHref))
-                                {
-                                    string ext = GetImageExtension("image/jpeg");
-                                    imgHref = $"{imgHref}.{ext}";
-                                }
+                                imgHref = GetImageFileName(imgHref.TrimStart('#'));
                                 sb.Append($"<img src=\"{imgHref}\" alt=\"\" style=\"display:inline;\"/>");
                             }
                             break;
@@ -1168,6 +1179,7 @@ namespace TinyOPDS
             contentType = contentType.ToLower();
             if (contentType.Contains("png")) return "image/png";
             if (contentType.Contains("gif")) return "image/gif";
+            if (contentType.Contains("webp")) return "image/webp";
             return "image/jpeg";
         }
 
@@ -1177,6 +1189,7 @@ namespace TinyOPDS
             contentType = contentType.ToLower();
             if (contentType.Contains("png")) return "png";
             if (contentType.Contains("gif")) return "gif";
+            if (contentType.Contains("webp")) return "webp";
             return "jpg";
         }
 

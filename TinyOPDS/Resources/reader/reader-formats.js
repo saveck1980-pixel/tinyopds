@@ -1,6 +1,20 @@
 ﻿// Format conversion utilities - FB2 and EPUB handling
 // Separated as these might need tweaking for format compatibility
 
+// FB2/EPUB metadata often has a wrong content-type (WebP images labelled as image/jpeg):
+// detect common image formats by the start of their base64 data
+function detectImageMime(base64) {
+    if (!base64) return null;
+    const s = base64.replace(/[^A-Za-z0-9+/=]/g, '');
+    if (s.startsWith('UklGR')) return 'image/webp';   // RIFF....WEBP
+    if (s.startsWith('/9j/')) return 'image/jpeg';    // FF D8 FF
+    if (s.startsWith('iVBOR')) return 'image/png';    // 89 50 4E 47
+    if (s.startsWith('R0lGOD')) return 'image/gif';   // GIF8...
+    if (s.startsWith('Qk')) return 'image/bmp';       // BM
+    if (s.startsWith('PHN2Zy') || s.startsWith('PHN2Zg')) return 'image/svg+xml';
+    return null;
+}
+
 class FormatConverter {
     constructor() {
         this.images = {};
@@ -351,7 +365,8 @@ class FormatConverter {
                 try {
                     const imageData = await zip.file(imagePath).async('base64');
                     const imageId = `image${imageIndex++}`;
-                    this.images[imageId] = `data:${item.type};base64,${imageData}`;
+                    const mimeType = detectImageMime(imageData) || item.type;
+                    this.images[imageId] = `data:${mimeType};base64,${imageData}`;
                     imageMap[item.href] = imageId;
                     imageMap[imagePath] = imageId;
                 } catch (e) {

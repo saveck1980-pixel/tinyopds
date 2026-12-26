@@ -352,36 +352,33 @@ namespace TinyOPDS.Server
 
                 Log.WriteLine(LogLevel.Info, "Attempting to extract book content from: {0}", bookPath);
 
-                if (bookPath.ToLower().Contains(".zip@"))
+                string archivePath, entryName;
+                if (ArchivePath.TrySplit(bookPath, out archivePath, out entryName))
                 {
-                    string[] pathParts = bookPath.Split('@');
-
-                    // Path traversal protection for ZIP path
-                    if (pathParts[0].Contains("..") || pathParts[0].Contains("~"))
+                    // Path traversal protection for the archive path
+                    if (archivePath.Contains("..") || archivePath.Contains("~"))
                     {
-                        Log.WriteLine(LogLevel.Warning, "Suspicious ZIP path detected: {0}", pathParts[0]);
+                        Log.WriteLine(LogLevel.Warning, "Suspicious archive path detected: {0}", archivePath);
                         return false;
                     }
 
-                    if (!File.Exists(pathParts[0]))
+                    if (!File.Exists(archivePath))
                     {
-                        Log.WriteLine(LogLevel.Warning, "ZIP archive not found: {0}", pathParts[0]);
+                        Log.WriteLine(LogLevel.Warning, "Archive not found: {0}", archivePath);
                         return false;
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    using (var zipArchive = System.IO.Compression.ZipFile.OpenRead(pathParts[0]))
-                    using (var entryReader = new ZipEntryReader(pathParts[0]))
+                    using (var archive = ArchiveReader.Open(archivePath))
                     {
-                        var entry = zipArchive.Entries.FirstOrDefault(e =>
-                            e.FullName.IndexOf(pathParts[1], StringComparison.OrdinalIgnoreCase) >= 0);
+                        var entry = archive.FindEntry(entryName);
 
                         if (entry != null)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
 
-                            using (var entryStream = entryReader.Open(entry))
+                            using (var entryStream = archive.OpenEntry(entry))
                             {
                                 const int bufferSize = 81920;
                                 byte[] buffer = new byte[bufferSize];
@@ -394,13 +391,13 @@ namespace TinyOPDS.Server
                                 }
 
                                 memStream.Position = 0;
-                                Log.WriteLine(LogLevel.Info, "Successfully extracted book from ZIP: {0}", entry.FullName);
+                                Log.WriteLine(LogLevel.Info, "Successfully extracted book from archive: {0}", entry.Key);
                                 return true;
                             }
                         }
                         else
                         {
-                            Log.WriteLine(LogLevel.Warning, "Entry not found in ZIP: {0}", pathParts[1]);
+                            Log.WriteLine(LogLevel.Warning, "Entry not found in archive: {0}", entryName);
                             return false;
                         }
                     }

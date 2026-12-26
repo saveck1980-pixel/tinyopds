@@ -515,9 +515,11 @@ namespace TinyOPDS.Parsers
                             using (var memStream = new MemoryStream())
                             {
                                 coverStream.CopyTo(memStream);
-                                memStream.Position = 0;
-                                image = Image.FromStream(memStream);
-                                image = image.Resize(CoverImage.CoverSize);
+                                using (Image decoded = ImageFormatDetector.Decode(memStream.ToArray(), fileName))
+                                {
+                                    if (decoded != null)
+                                        image = decoded.Resize(CoverImage.CoverSize);
+                                }
                             }
                         }
                     }
@@ -530,16 +532,21 @@ namespace TinyOPDS.Parsers
                             string entryName = entry.Name.ToLower();
                             if (entryName.Contains("cover") &&
                                 (entryName.EndsWith(".jpg") || entryName.EndsWith(".jpeg") ||
-                                 entryName.EndsWith(".png") || entryName.EndsWith(".gif")))
+                                 entryName.EndsWith(".png") || entryName.EndsWith(".gif") ||
+                                 entryName.EndsWith(".webp")))
                             {
                                 using (var coverStream = entry.Open())
                                 using (var memStream = new MemoryStream())
                                 {
                                     coverStream.CopyTo(memStream);
-                                    memStream.Position = 0;
-                                    image = Image.FromStream(memStream);
-                                    image = image.Resize(CoverImage.CoverSize);
-                                    break;
+                                    using (Image decoded = ImageFormatDetector.Decode(memStream.ToArray(), fileName))
+                                    {
+                                        if (decoded != null)
+                                        {
+                                            image = decoded.Resize(CoverImage.CoverSize);
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                         }

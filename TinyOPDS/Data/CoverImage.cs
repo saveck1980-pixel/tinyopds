@@ -59,26 +59,24 @@ namespace TinyOPDS.Data
             {
                 using (var memStream = new MemoryStream())
                 {
-                    if (book.FilePath.ToLower().Contains(".zip@"))
+                    string archivePath, entryName;
+                    if (ArchivePath.TrySplit(book.FilePath, out archivePath, out entryName))
                     {
-                        var pathParts = book.FilePath.Split('@');
-                        Log.WriteLine(LogLevel.Info, "Processing archive: {0}, entry: {1}", pathParts[0], pathParts[1]);
+                        Log.WriteLine(LogLevel.Info, "Processing archive: {0}, entry: {1}", archivePath, entryName);
 
-                        if (!File.Exists(pathParts[0]))
+                        if (!File.Exists(archivePath))
                         {
-                            Log.WriteLine(LogLevel.Error, "Archive file not found: {0}", pathParts[0]);
+                            Log.WriteLine(LogLevel.Error, "Archive file not found: {0}", archivePath);
                             return;
                         }
 
-                        using (var zipArchive = System.IO.Compression.ZipFile.OpenRead(pathParts[0]))
-                        using (var entryReader = new ZipEntryReader(pathParts[0]))
+                        using (var archive = ArchiveReader.Open(archivePath))
                         {
-                            var entry = zipArchive.Entries.FirstOrDefault(e =>
-                                e.FullName.IndexOf(pathParts[1], StringComparison.OrdinalIgnoreCase) >= 0);
+                            var entry = archive.FindEntry(entryName);
 
                             if (entry != null)
                             {
-                                using (var entryStream = entryReader.Open(entry))
+                                using (var entryStream = archive.OpenEntry(entry))
                                 {
                                     entryStream.CopyTo(memStream);
                                     Log.WriteLine(LogLevel.Info, "Extracted {0} bytes from archive", memStream.Length);
@@ -86,7 +84,7 @@ namespace TinyOPDS.Data
                             }
                             else
                             {
-                                Log.WriteLine(LogLevel.Error, "Entry {0} not found in archive {1}", pathParts[1], pathParts[0]);
+                                Log.WriteLine(LogLevel.Error, "Entry {0} not found in archive {1}", entryName, archivePath);
                                 return;
                             }
                         }

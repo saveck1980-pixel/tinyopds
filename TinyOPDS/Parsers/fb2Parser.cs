@@ -17,6 +17,7 @@ using System.Text;
 using System.Xml.Linq;
 using System.Drawing;
 using System.Globalization;
+using System.Net;
 using System.Text.RegularExpressions;
 
 using TinyOPDS.Data;
@@ -59,6 +60,13 @@ namespace TinyOPDS.Parsers
                 else
                 {
                     Log.WriteLine(LogLevel.Warning, "No description block found in {0}", fileName);
+                }
+
+                // Many FB2 files have no annotation in title-info: use an annotation inside
+                // the body or its first paragraph, so OPDS feeds still show a description
+                if (string.IsNullOrEmpty(book.Annotation) && stream.CanSeek)
+                {
+                    book.Annotation = ExtractFallbackAnnotation(stream, fileName);
                 }
             }
             catch (Exception e)
@@ -264,6 +272,61 @@ namespace TinyOPDS.Parsers
             }
 
             return Encoding.UTF8;
+        }
+
+        /// <summary>
+        /// Fallback description for FB2 files without an annotation in title-info:
+        /// an annotation inside the body or the first body paragraph (bounded)
+        /// </summary>
+        private string ExtractFallbackAnnotation(Stream stream, string fileName)
+        {
+            try
+            {
+                stream.Position = 0;
+                const int maxBytes = 256 * 1024;
+                int length = (int)Math.Min(maxBytes, stream.Length);
+                if (length <= 0) return string.Empty;
+
+                byte[] buffer = new byte[length];
+                int read = stream.Read(buffer, 0, length);
+                if (read <= 0) return string.Empty;
+
+                Encoding encoding = DetectEncoding(Encoding.UTF8.GetString(buffer, 0, Math.Min(1024, read)));
+                string text = encoding.GetString(buffer, 0, read);
+                int bodyStart = text.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
+                if (bodyStart < 0) return string.Empty;
+
+                string body = text.Substring(bodyStart);
+                int bodyEnd = body.IndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+                if (bodyEnd > 0) body = body.Substring(0, bodyEnd);
+
+                string candidate = null;
+                Match annotation = Regex.Match(body, @"<annotation[^>]*>(.*?)</annotation>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                if (annotation.Success)
+                {
+                    candidate = annotation.Groups[1].Value;
+                }
+                else
+                {
+                    // Skip the body title when looking for the first paragraph
+                    int titleEnd = body.IndexOf("</title>", StringComparison.OrdinalIgnoreCase);
+                    string search = titleEnd > 0 ? body.Substring(titleEnd + 8) : body;
+                    Match paragraph = Regex.Match(search, @"<p[^>]*>(.*?)</p>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                    if (paragraph.Success) candidate = paragraph.Groups[1].Value;
+                }
+
+                if (string.IsNullOrEmpty(candidate)) return string.Empty;
+
+                candidate = Regex.Replace(candidate, @"<[^>]+>", " ");
+                candidate = WebUtility.HtmlDecode(candidate);
+                candidate = Regex.Replace(candidate, @"\s+", " ").Trim();
+                if (candidate.Length > 1000) candidate = candidate.Substring(0, 1000).TrimEnd() + "...";
+                return candidate;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         private void ParseDescriptionContent(XElement description, Book book, string fileName)
@@ -552,12 +615,13 @@ namespace TinyOPDS.Parsers
                         {
                             byte[] imageData = Convert.FromBase64String(base64Data);
 
-                            using (var memStream = new MemoryStream(imageData))
+                            using (Image decoded = ImageFormatDetector.Decode(imageData, fileName))
                             {
-                                image = Image.FromStream(memStream);
-
-                                // Resize to standard cover size
-                                image = image.Resize(CoverImage.CoverSize);
+                                if (decoded != null)
+                                {
+                                    // Resize to standard cover size
+                                    image = decoded.Resize(CoverImage.CoverSize);
+                                }
                             }
                         }
                         catch (FormatException)

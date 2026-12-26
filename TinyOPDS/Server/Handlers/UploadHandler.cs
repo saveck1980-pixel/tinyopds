@@ -299,21 +299,20 @@ namespace TinyOPDS.Server
                 long unpacked = 0;
                 var buffer = new byte[BufferSize];
 
-                using (var archive = ZipFile.OpenRead(path))
-                using (var entryReader = new ZipEntryReader(path))
+                using (var archive = ArchiveReader.Open(path))
                 {
-                    var entries = archive.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
+                    var entries = archive.Entries.Where(e => !e.IsDirectory && !string.IsNullOrEmpty(e.Name)).ToList();
                     if (entries.Count == 0 || entries.Count > MaxArchiveEntries) return false;
 
                     foreach (var entry in entries)
                     {
                         if (booksOnly && !bookExtensions.Contains(Path.GetExtension(entry.Name).ToLowerInvariant()))
                         {
-                            Log.WriteLine(LogLevel.Warning, "Upload: not a book in the archive: {0}", entry.FullName);
+                            Log.WriteLine(LogLevel.Warning, "Upload: not a book in the archive: {0}", entry.Key);
                             return false;
                         }
 
-                        using (var stream = entryReader.Open(entry))
+                        using (var stream = archive.OpenEntry(entry))
                         {
                             int read;
                             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)

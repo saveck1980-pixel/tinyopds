@@ -117,7 +117,7 @@ namespace TinyOPDS.Scanner
                 {
                     book = new FB2Parser().Parse(fullName);
                 }
-                else if (ext.Contains(".zip"))
+                else if (ext.Contains(".zip") || ext.Contains(".7z"))
                 {
                     zipScanner = new ZipScanner(fullName);
                     zipScanner.OnBookFound += (object sender, BookFoundEventArgs e) => { OnBookFound?.Invoke(sender, e); };

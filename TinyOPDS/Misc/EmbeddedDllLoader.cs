@@ -526,6 +526,7 @@ namespace TinyOPDS
             }
 
             LoadNativeDll("SQLite.Interop.dll");
+            LoadNativeDll("libwebpdecoder-3.dll");
         }
 
         /// <summary>

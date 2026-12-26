@@ -530,6 +530,8 @@ class UniversalReader {
             let contentType = node.getAttribute('content-type') || 'image/jpeg';
             if (!/^image\/[a-z0-9.+-]+$/i.test(contentType)) contentType = 'image/jpeg';
             const base64Data = node.textContent.replace(/[^A-Za-z0-9+/=]/g, '');
+            const detectedType = typeof detectImageMime === 'function' ? detectImageMime(base64Data) : null;
+            if (detectedType) contentType = detectedType;
             this.images[id] = `data:${contentType};base64,${base64Data}`;
         });
 

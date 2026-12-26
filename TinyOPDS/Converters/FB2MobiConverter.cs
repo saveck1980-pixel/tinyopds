@@ -255,12 +255,13 @@ namespace TinyOPDS
 
                     if (imageData.Length > 0)
                     {
-                        if (id == _coverImageId)
+                        DetectedImageFormat format = ImageFormatDetector.Detect(imageData);
+                        if (id == _coverImageId || format == DetectedImageFormat.Webp)
                         {
-                            // Convert cover to JPEG (Kindle handles centering)
+                            // Convert cover (and WebP, which Kindle cannot read) to JPEG
                             imageData = ConvertToJpeg(imageData);
                         }
-                        else if (contentType.Contains("png") || IsPngImage(imageData))
+                        else if (format == DetectedImageFormat.Png || contentType.Contains("png") || IsPngImage(imageData))
                         {
                             imageData = ConvertPngToGif(imageData);
                         }
@@ -279,23 +280,25 @@ namespace TinyOPDS
         {
             try
             {
-                using (var inputStream = new MemoryStream(imageData))
-                using (var originalImage = Image.FromStream(inputStream))
-                using (var outputStream = new MemoryStream())
+                using (Image originalImage = ImageFormatDetector.Decode(imageData))
                 {
-                    var jpegEncoder = ImageCodecInfo.GetImageEncoders()
-                        .FirstOrDefault(enc => enc.FormatID == ImageFormat.Jpeg.Guid);
-                    if (jpegEncoder != null)
+                    if (originalImage == null) return imageData;
+                    using (var outputStream = new MemoryStream())
                     {
-                        var encoderParams = new EncoderParameters(1);
-                        encoderParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 90L);
-                        originalImage.Save(outputStream, jpegEncoder, encoderParams);
+                        var jpegEncoder = ImageCodecInfo.GetImageEncoders()
+                            .FirstOrDefault(enc => enc.FormatID == ImageFormat.Jpeg.Guid);
+                        if (jpegEncoder != null)
+                        {
+                            var encoderParams = new EncoderParameters(1);
+                            encoderParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 90L);
+                            originalImage.Save(outputStream, jpegEncoder, encoderParams);
+                        }
+                        else
+                        {
+                            originalImage.Save(outputStream, ImageFormat.Jpeg);
+                        }
+                        return outputStream.ToArray();
                     }
-                    else
-                    {
-                        originalImage.Save(outputStream, ImageFormat.Jpeg);
-                    }
-                    return outputStream.ToArray();
                 }
             }
             catch
@@ -314,20 +317,22 @@ namespace TinyOPDS
         {
             try
             {
-                using (var inputStream = new MemoryStream(pngData))
-                using (var originalImage = Image.FromStream(inputStream))
-                using (var bitmap = new Bitmap(originalImage.Width, originalImage.Height))
+                using (Image originalImage = ImageFormatDetector.Decode(pngData))
                 {
-                    bitmap.SetResolution(originalImage.HorizontalResolution, originalImage.VerticalResolution);
-                    using (var graphics = Graphics.FromImage(bitmap))
+                    if (originalImage == null) return pngData;
+                    using (var bitmap = new Bitmap(originalImage.Width, originalImage.Height))
                     {
-                        graphics.Clear(Color.White);
-                        graphics.DrawImageUnscaled(originalImage, 0, 0);
-                    }
-                    using (var outputStream = new MemoryStream())
-                    {
-                        bitmap.Save(outputStream, ImageFormat.Gif);
-                        return outputStream.ToArray();
+                        bitmap.SetResolution(originalImage.HorizontalResolution, originalImage.VerticalResolution);
+                        using (var graphics = Graphics.FromImage(bitmap))
+                        {
+                            graphics.Clear(Color.White);
+                            graphics.DrawImageUnscaled(originalImage, 0, 0);
+                        }
+                        using (var outputStream = new MemoryStream())
+                        {
+                            bitmap.Save(outputStream, ImageFormat.Gif);
+                            return outputStream.ToArray();
+                        }
                     }
                 }
             }

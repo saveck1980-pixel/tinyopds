@@ -20,6 +20,11 @@
 [Rr]eleases/
 x64/
 x86/
+# Windows WebP decoder (libwebp) bundled with TinyOPDS
+!TinyOPDS/Libs/x64/
+!TinyOPDS/Libs/x64/libwebpdecoder-3.dll
+!TinyOPDS/Libs/x86/
+!TinyOPDS/Libs/x86/libwebpdecoder-3.dll
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
 bld/

@@ -143,7 +143,9 @@
     <Compile Include="Misc\PortableSettingsProviderBase.cs" />
     <Compile Include="Misc\ServiceTools.cs" />
     <Compile Include="Misc\StringUtils.cs" />
-    <Compile Include="Misc\ZipEntryReader.cs" />
+    <Compile Include="Misc\ArchiveReader.cs" />
+    <Compile Include="Misc\ImageFormatDetector.cs" />
+    <Compile Include="Misc\WebPDecoder.cs" />
     <Compile Include="Misc\UpdateChecker.cs" />
     <Compile Include="Misc\UpdateInstaller.cs" />
     <Compile Include="Misc\UPnP.cs" />
@@ -205,6 +207,8 @@
     <EmbeddedResource Include="Libs\SharpCompress.dll" />
     <EmbeddedResource Include="Libs\x64\SQLite.Interop.dll" />
     <EmbeddedResource Include="Libs\x86\SQLite.Interop.dll" />
+    <EmbeddedResource Include="Libs\x64\libwebpdecoder-3.dll" />
+    <EmbeddedResource Include="Libs\x86\libwebpdecoder-3.dll" />
   </ItemGroup>
   <!-- ============== CONTENT FILES ============== -->
   <ItemGroup>

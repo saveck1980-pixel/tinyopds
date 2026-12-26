@@ -50,86 +50,83 @@ namespace TinyOPDS.Scanner
         }
 
         /// <summary>
-        /// Scan zip file using System.IO.Compression for proper memory management
+        /// Scan a ZIP or 7z archive using ArchiveReader (System.IO.Compression for plain ZIP,
+        /// SharpCompress for 7z and for ZIP compression methods GDI cannot open, e.g. PPMd)
         /// </summary>
         public void Scan()
         {
             Status = FileScannerStatus.SCANNING;
             try
             {
-                using (var zipArchive = ZipFile.OpenRead(ZipFileName))
-                using (var entryReader = new ZipEntryReader(ZipFileName))
+                using (var archive = ArchiveReader.Open(ZipFileName))
                 {
-                    for (int entryIndex = 0; entryIndex < zipArchive.Entries.Count; entryIndex++)
+                    foreach (var entry in archive.Entries)
                     {
-                        var entry = zipArchive.Entries[entryIndex];
                         if (Status != FileScannerStatus.SCANNING) break;
+                        if (entry.IsDirectory || string.IsNullOrEmpty(entry.Key)) continue;
 
-                        if (!string.IsNullOrEmpty(entry.FullName))
+                        string entryFileName = entry.Key;
+
+                        // Process accepted files
+                        try
                         {
-                            string entryFileName = entry.FullName;
+                            Book book = null;
+                            string ext = Path.GetExtension(entryFileName).ToLower();
 
-                            // Process accepted files
-                            try
+                            if (Library.Contains(ZipFileName.Substring(Library.LibraryPath.Length + 1) + "@" + entryFileName))
                             {
-                                Book book = null;
-                                string ext = Path.GetExtension(entry.FullName).ToLower();
-
-                                if (Library.Contains(ZipFileName.Substring(Library.LibraryPath.Length + 1) + "@" + entryFileName))
+                                SkippedFiles++;
+                                OnFileSkipped?.Invoke(this, new FileSkippedEventArgs(SkippedFiles));
+                            }
+                            else if (ext.Contains(".epub"))
+                            {
+                                using (var entryStream = archive.OpenEntry(entry))
+                                using (var memStream = new MemoryStream())
                                 {
-                                    SkippedFiles++;
-                                    OnFileSkipped?.Invoke(this, new FileSkippedEventArgs(SkippedFiles));
-                                }
-                                else if (ext.Contains(".epub"))
-                                {
-                                    using (var entryStream = entryReader.Open(entry, entryIndex))
-                                    using (var memStream = new MemoryStream())
-                                    {
-                                        entryStream.CopyTo(memStream);
-                                        memStream.Position = 0;
-                                        book = new ePubParser().Parse(memStream, ZipFileName + "@" + entryFileName);
+                                    entryStream.CopyTo(memStream);
+                                    memStream.Position = 0;
+                                    book = new ePubParser().Parse(memStream, ZipFileName + "@" + entryFileName);
 
-                                        // Ensure correct DocumentSize for archive entries
-                                        if (book != null)
-                                        {
-                                            book.DocumentSize = (uint)entry.Length;
-                                        }
-                                    }
-                                }
-                                else if (ext.Contains(".fb2"))
-                                {
-                                    using (var entryStream = entryReader.Open(entry, entryIndex))
-                                    using (var memStream = new MemoryStream())
+                                    // Ensure correct DocumentSize for archive entries
+                                    if (book != null)
                                     {
-                                        entryStream.CopyTo(memStream);
-                                        memStream.Position = 0;
-                                        book = new FB2Parser().Parse(memStream, ZipFileName + "@" + entryFileName);
-
-                                        // Ensure correct DocumentSize for archive entries
-                                        if (book != null)
-                                        {
-                                            book.DocumentSize = (uint)entry.Length;
-                                        }
-                                    }
-                                }
-
-                                if (book != null)
-                                {
-                                    if (book.IsValid && OnBookFound != null)
-                                    {
-                                        OnBookFound(this, new BookFoundEventArgs(book));
-                                    }
-                                    else if (!book.IsValid && OnInvalidBook != null)
-                                    {
-                                        OnInvalidBook(this, new InvalidBookEventArgs(ZipFileName + "@" + entryFileName));
+                                        book.DocumentSize = (uint)entry.Size;
                                     }
                                 }
                             }
-                            catch (Exception e)
+                            else if (ext.Contains(".fb2"))
                             {
-                                Log.WriteLine(LogLevel.Error, ".ScanDirectory: exception {0} on file: {1}", e.Message, ZipFileName + "@" + entryFileName);
-                                OnInvalidBook?.Invoke(this, new InvalidBookEventArgs(ZipFileName + "@" + entryFileName));
+                                using (var entryStream = archive.OpenEntry(entry))
+                                using (var memStream = new MemoryStream())
+                                {
+                                    entryStream.CopyTo(memStream);
+                                    memStream.Position = 0;
+                                    book = new FB2Parser().Parse(memStream, ZipFileName + "@" + entryFileName);
+
+                                    // Ensure correct DocumentSize for archive entries
+                                    if (book != null)
+                                    {
+                                        book.DocumentSize = (uint)entry.Size;
+                                    }
+                                }
                             }
+
+                            if (book != null)
+                            {
+                                if (book.IsValid && OnBookFound != null)
+                                {
+                                    OnBookFound(this, new BookFoundEventArgs(book));
+                                }
+                                else if (!book.IsValid && OnInvalidBook != null)
+                                {
+                                    OnInvalidBook(this, new InvalidBookEventArgs(ZipFileName + "@" + entryFileName));
+                                }
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            Log.WriteLine(LogLevel.Error, ".ScanDirectory: exception {0} on file: {1}", e.Message, ZipFileName + "@" + entryFileName);
+                            OnInvalidBook?.Invoke(this, new InvalidBookEventArgs(ZipFileName + "@" + entryFileName));
                         }
                     }
                 }

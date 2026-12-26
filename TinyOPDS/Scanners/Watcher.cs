@@ -1,4 +1,4 @@
-﻿﻿/*
+﻿/*
  * This file is part of TinyOPDS server project
  * https://github.com/sensboston/tinyopds
  *
@@ -26,7 +26,7 @@ namespace TinyOPDS.Scanner
     {
         private FileSystemWatcher fileWatcher;
         private bool disposed = false;
-        private readonly string[] extensions = { ".zip", ".fb2", ".epub" };
+        private readonly string[] extensions = { ".zip", ".7z", ".fb2", ".epub" };
 
         // Added files wait until they are completely written (copied): file -> its size, time and when they changed last
         private readonly Dictionary<string, PendingFile> addedBooks = new Dictionary<string, PendingFile>();

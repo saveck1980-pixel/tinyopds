@@ -236,6 +236,7 @@ namespace TinyOPDS.OPDS
                     new XElement(Namespaces.dc + "language", fullBook.Language),
                     new XElement(Namespaces.dc + "format", fullBook.BookType == BookType.FB2 ? "fb2+zip" : "epub+zip"),
                     new XElement("content", new XAttribute("type", "text"), plainText),
+                    new XElement("summary", new XAttribute("type", "text"), plainText),
                     new XElement("format", fullBook.BookType == BookType.EPUB ? "epub" : "fb2"),
                     new XElement("size", string.Format("{0} Kb", (int)fullBook.DocumentSize / 1024)));
 
