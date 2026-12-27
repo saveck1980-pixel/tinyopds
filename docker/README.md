@@ -1,8 +1,9 @@
 # TinyOPDS
 
-Lightweight OPDS and web server for a home e-book library: FB2 and EPUB files and ZIP archives
-(Flibusta and Librusec distributions included), web reader, search, conversion to EPUB and MOBI.
-This image runs TinyOPDS CLI on Mono for NAS (Synology, QNAP, etc.) and other Linux hosts, amd64 and arm64.
+Lightweight OPDS and web server for a home e-book library: FB2 and EPUB files in folders, ZIP/7z archives
+(including PPMd-compressed Flibusta and Librusec packs) and INPX indexes, web reader, search, conversion to
+EPUB and MOBI. Cover images in WebP are decoded with libwebp. This image runs TinyOPDS CLI on Mono for NAS
+(Synology, QNAP, etc.) and other Linux hosts, amd64 and arm64.
 
 Project, documentation and Windows version: https://github.com/sensboston/tinyopds
 Step by step installation for Synology, QNAP, CasaOS and others: https://github.com/sensboston/tinyopds/wiki/Docker_en
@@ -64,6 +65,10 @@ to a reader app (KOReader, Moon+ Reader, FBReader, etc.)
 | `TZ` | UTC | Time zone, e.g. `Europe/Moscow` |
 | `TINYOPDS_WATCHLIBRARY` | `true` | Watch the library: copied, renamed and deleted books are processed when copying is over (about 30 seconds) |
 | `TINYOPDS_SCAN_INTERVAL_HOURS` | `24` | Rescan the library at this interval, `0` to switch off (for a library on a network share the watcher doesn't see) |
+| `TINYOPDS_INPXPATH` | | Path to an `.inpx` file inside the container; imports the collection from the INPX index instead of scanning archives (see below) |
+| `TINYOPDS_SEVENZIPPATH` | auto | Path to `7z`/`7zz` if it is not in `PATH` (the image already includes `p7zip-full`) |
+| `TINYOPDS_7ZIP_CONCURRENCY` | `4` | Number of parallel external `7z` extractions |
+| `TINYOPDS_ANNOTATION_CONCURRENCY` | `4` | Number of parallel INPX annotation extractions for one page |
 | `TINYOPDS_<SETTING>` | | Any setting of `TinyOPDS.config`, name in upper case |
 
 The library is scanned on every start: the first scan indexes all books, the next ones add only new books.
@@ -74,6 +79,40 @@ Useful settings: `TINYOPDS_LANGUAGE` (`en`, `ru`, `uk`, `de`, `fr`, `es`, `pl`),
 while the container is stopped; environment variables take precedence over the file.
 
 Keep the container port 8080: to use another port, change the left part of `ports`, e.g. `"8090:8080"`.
+
+### INPX collections (Flibusta / Librusec)
+
+TinyOPDS can index a Flibusta/Librusec `.inpx` collection without scanning every archive. Mount the folder with
+the `.inpx` file and archives to `/books` and set `TINYOPDS_INPXPATH`, for example:
+
+```yaml
+    environment:
+      - TINYOPDS_INPXPATH=/books/flibusta_fb2_local_v2.inpx
+      - TINYOPDS_LANGUAGE=ru
+```
+
+```
+/books/
+  flibusta_fb2_local_v2.inpx
+  fb2.Flibusta.Net/
+    f.fb2-173909-177717.zip
+    ...
+```
+
+- The library root is `/books` (`TINYOPDS_LIBRARYPATH`); archive paths from the INPX are resolved relative to it.
+  Archives can be `.zip` (including PPMd) or `.7z` in the root or subfolders.
+- Supported INPX formats: legacy 14/15-field and newer 18-field with `structure.info`; `.inp` files are UTF-8 or
+  CP1251. Deleted, malformed and unsupported rows are skipped.
+- Import is incremental: only new or changed `.inp` files are imported. A test collection of 580,925 books
+  (~96 GB of archives) was imported in about 70–85 seconds on a local PC; a repeat check takes about 2 seconds.
+  The database is about 750 MB.
+- Archives that are not downloaded yet are allowed: metadata is imported, while covers/downloads return 404 until
+  the archive appears. Once an archive is copied into `/books` (root or subfolder, `.zip` or `.7z`), covers and
+  downloads work without reimporting.
+- The INPX index has no annotations. They are read from FB2/EPUB in the archive on first display and cached in
+  `/data/books.sqlite`; the first visit to a new page may take a few seconds, repeated visits are instant.
+- `p7zip-full` is included in the image for PPMd ZIP and 7z extraction, and libwebp for WebP covers. For very fast
+  storage or many CPU cores, raise `TINYOPDS_ANNOTATION_CONCURRENCY` and `TINYOPDS_7ZIP_CONCURRENCY`.
 
 ### Password protection
 
@@ -107,7 +146,8 @@ e.g. for KOReader progress sync by file name; books inside archives keep the aut
 
 - **First scan.** A large library (hundreds of thousands of books) takes hours on a NAS; the server works while scanning,
   the progress is shown in the container log every 30 seconds. Books copied to the library later appear by themselves,
-  no restart is needed.
+  no restart is needed. For an INPX collection metadata import is much faster (minutes or seconds instead of hours),
+  see the INPX section above; archives are read only when a cover, book or annotation is requested.
 - **Database from a PC.** The library can be scanned by TinyOPDS on Windows and `books.sqlite` copied to `/data`,
   if the archives are in the root of the library folder on both computers.
 - **Updates.** Pull the new image (Container Manager shows that an update is available) and recreate the container;
@@ -116,8 +156,11 @@ e.g. for KOReader progress sync by file name; books inside archives keep the aut
 
 ## Кратко по-русски
 
-OPDS и веб-сервер для домашней библиотеки (FB2, EPUB, ZIP-архивы Флибусты и Либрусека). Папку с книгами подключите в `/books`,
+OPDS и веб-сервер для домашней библиотеки (FB2, EPUB, ZIP/7z-архивы Флибусты и Либрусека, включая PPMd-ZIP, и индексы INPX). Папку с книгами подключите в `/books`,
 папку для настроек и базы — в `/data`, укажите `PUID`/`PGID` пользователя NAS и `TINYOPDS_LANGUAGE=ru`.
+Для коллекции INPX задайте `TINYOPDS_INPXPATH=/books/flibusta_fb2_local_v2.inpx`: метаданные импортируются из `.inpx` без сканирования архивов,
+аннотации догружаются из FB2/EPUB при первом показе и кешируются; архивы, скопированные позже, подхватываются без повторного импорта.
+Заголовки WebP декодируются через libwebp, для 7z/PPMd в образе есть `p7zip-full`.
 Веб-интерфейс: `http://<адрес NAS>:8080/`, OPDS-каталог для читалок: `http://<адрес NAS>:8080/opds`.
 Если Docker Hub недоступен, тот же образ есть в `ghcr.io/sensboston/tinyopds`.
 Подробная инструкция для NAS: https://github.com/sensboston/tinyopds/wiki/Docker_ru

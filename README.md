@@ -9,6 +9,28 @@ TinyOPDS is a simple and lightweight OPDS server written in C#. Works on Windows
 
 - **File names of downloaded books**: books can be downloaded with the names of their files in the library (`The Hobbit - J.R.R. Tolkien.epub`) instead of the author and title in Latin letters (`Tolkien_J.R.R._The_Hobbit.epub`). Off by default: set `OriginalFileNames` in the config file, or `TINYOPDS_ORIGINALFILENAMES=true` in Docker. Useful when a reader matches books by file name, e.g. KOReader progress sync
 
+## Fork additions: 7z/PPMd, WebP and INPX collections
+
+This fork of TinyOPDS adds support for large Flibusta/Librusec collections and additional formats:
+
+- **7z and PPMd ZIP archives** — FB2/EPUB books and covers can be stored in `.7z` archives and in ZIP archives compressed with PPMd/BZip2/LZMA/Deflate64 (Flibusta FB2 packs use PPMd). Reading uses the external `7z` CLI when available (faster, supports all formats) and falls back to SharpCompress. The Docker image includes `p7zip-full`. On Windows put `7z.exe`/`7za.exe`/`7zz.exe` next to `TinyOPDS.exe`, install 7-Zip, or set `TINYOPDS_SEVENZIPPATH`; the lookup also checks `PATH` and `C:\Program Files\7-Zip`. Parallel extraction defaults to 4 jobs (`TINYOPDS_7ZIP_CONCURRENCY`).
+- **WebP covers** — WebP cover images are decoded with libwebp (bundled `libwebpdecoder-3.dll` for Windows x86/x64, `libwebp7` in Docker); the image format is detected by content, not only by file extension.
+- **Fast INPX library import** — set `InpxPath` in `TinyOPDS.config` (or `TINYOPDS_INPXPATH` in Docker/environment) to an `.inpx` file to index a collection from its `.inp` metadata without opening book archives. Both the legacy 14/15-field format and the newer 18-field format with numbered `structure.info` are supported; `.inp` files are decoded as UTF-8 with CP1251 fallback; deleted, malformed and unsupported rows are skipped. Each `.inp` is fingerprinted, so rescans import only new or changed files. The first import drops/restores indexes and triggers and rebuilds the FTS index in bulk. On a test collection of 580,925 books (~96 GB of PPMd archives), metadata import took about 70–85 seconds on a local PC (a repeat run about 2 seconds), database size ~750 MB, RSS ~365 MB. The library root is `LibraryPath`; if it is empty, the folder containing the `.inpx` file is used. Archives may be in the library root or in subfolders (`.zip` or `.7z`), and their paths are resolved relative to the library root.
+- **Lazy annotations** — the INPX index contains no annotations. They are read from the FB2/EPUB inside the archive on first display and cached in SQLite (`Books.AnnotationResolved`). The first visit to a page can take a few seconds while annotations are extracted; repeated visits are instant. Existing databases are migrated automatically. Covers/downloads for books whose archive has not been downloaded yet return 404 and placeholder covers are not cached; once the archive appears in the library folder (root or subfolder, `.zip` or `.7z`), covers and downloads work without reimporting.
+- **OPDS and reader fixes** — book entries include `<summary>` as well as `<content>`, with a fallback to the body annotation when an FB2 has no `<annotation>`; EPUB cover file names are normalized and duplicate cover ZIP entries are handled; missing category icons fall back to existing icons; the web reader recognizes formats by content (MIME sniffing); EPUB/MOBI conversion has been improved.
+
+Example INPX layout:
+
+```
+/books/
+  flibusta_fb2_local_v2.inpx
+  fb2.Flibusta.Net/
+    f.fb2-173909-177717.zip
+    ...
+```
+
+Set `InpxPath=/books/flibusta_fb2_local_v2.inpx` (and `LibraryPath=/books` if your build does not default it to the INPX folder). No annotations are stored in the INPX file itself; they are loaded on demand from the archives as described above.
+
 ## What's new in 3.23
 
 - **The web reader remembers where you stopped** in every book and opens it there. The place is kept as the paragraph at the top of the screen, so it survives a change of the font, margins, window size or a page translation. It is kept by the browser: a phone and a computer remember each its own
@@ -125,6 +147,28 @@ TinyOPDS - це простий та легкий OPDS сервер, написа
 
 - **Імена файлів скачаних книг**: книги можна скачувати з іменами їхніх файлів у бібліотеці (`Шевченко - Кобзар.epub`) замість автора і назви латиницею (`Shevchenko_Taras_Kobzar.epub`). Типово вимкнено: параметр `OriginalFileNames` у файлі налаштувань або `TINYOPDS_ORIGINALFILENAMES=true` у Docker. Корисно, якщо читалка зіставляє книги за іменем файлу, наприклад синхронізація прогресу KOReader
 
+## Доповнення цього форку: 7z/PPMd, WebP та колекції INPX
+
+Цей форк TinyOPDS додає підтримку великих колекцій Flibusta/Librusec і додаткових форматів:
+
+- **Архіви 7z і ZIP з PPMd** — FB2/EPUB та обкладинки можуть зберігатися в `.7z` і в ZIP-архівах з PPMd/BZip2/LZMA/Deflate64 (пакети Flibusta FB2 використовують PPMd). Читання йде через зовнішній `7z` CLI, коли він доступний (швидше, підтримує всі формати), з відкатом на SharpCompress. Docker-образ містить `p7zip-full`. На Windows покладіть `7z.exe`/`7za.exe`/`7zz.exe` поруч із `TinyOPDS.exe`, встановіть 7-Zip або задайте `TINYOPDS_SEVENZIPPATH`; пошук також перевіряє `PATH` і `C:\Program Files\7-Zip`. Паралельне вилучення типово працює у 4 потоки (`TINYOPDS_7ZIP_CONCURRENCY`).
+- **Обкладинки WebP** — зображення WebP декодуються через libwebp (вбудовані `libwebpdecoder-3.dll` для Windows x86/x64, `libwebp7` у Docker); формат визначається за вмістом, а не лише за розширенням файлу.
+- **Швидкий імпорт бібліотеки INPX** — задайте `InpxPath` у `TinyOPDS.config` (або `TINYOPDS_INPXPATH` у Docker/середовищі) як шлях до `.inpx`, щоб проіндексувати колекцію за метаданими `.inp` без відкривання архівів книг. Підтримуються як старий формат 14/15 полів, так і новіший 18-польовий з нумерованим `structure.info`; `.inp` декодуються як UTF-8 з відкатом на CP1251; видалені, пошкоджені та непідтримувані записи пропускаються. Для кожного `.inp` зберігається відбиток, тому повторні сканування імпортують лише нові або змінені файли. Перший імпорт масово прибирає/відновлює індекси й тригери та перебудовує FTS-індекс. На тестовій колекції з 580 925 книг (~96 ГБ PPMd-архівів) імпорт метаданих зайняв близько 70–85 с на локальному ПК (повторний запуск ~2 с), база ~750 МБ, RSS ~365 МБ. Корінь бібліотеки — `LibraryPath`; якщо він порожній, використовується папка з файлом `.inpx`. Архіви можуть лежати в корені бібліотеки або в підпапках (`.zip` чи `.7z`), шляхи обчислюються відносно кореня бібліотеки.
+- **Ліниві анотації** — в індексі INPX анотацій немає. Вони читаються з FB2/EPUB усередині архіву під час першого показу та кешуються в SQLite (`Books.AnnotationResolved`). Перше відкриття сторінки може тривати кілька секунд, поки вилучаються анотації; повторні відкриття миттєві. Наявні бази мігрують автоматично. Обкладинки/завантаження книг, архів яких ще не завантажено, повертають 404, а обкладинка-заглушка не кешується; щойно архів з'являється в папці бібліотеки (корінь або підпапка, `.zip` чи `.7z`), обкладинки й завантаження працюють без повторного імпорту.
+- **Виправлення OPDS і читача** — записи книг містять `<summary>` разом із `<content>` із відкатом на анотацію з тіла FB2, якщо немає `<annotation>`; назви файлів обкладинок EPUB нормалізуються, дублікати записів обкладинки в ZIP обробляються; відсутні значки категорій замінюються наявними; веб-читач визначає формат за вмістом (MIME sniffing); конвертація EPUB/MOBI покращена.
+
+Приклад розташування INPX:
+
+```
+/books/
+  flibusta_fb2_local_v2.inpx
+  fb2.Flibusta.Net/
+    f.fb2-173909-177717.zip
+    ...
+```
+
+Задайте `InpxPath=/books/flibusta_fb2_local_v2.inpx` (і `LibraryPath=/books`, якщо ваша збірка не використовує теку INPX за замовчуванням). Анотацій в INPX немає; вони завантажуються на вимогу з архівів, як описано вище.
+
 ## Що нового у 3.23
 
 - **Веб-читач пам'ятає, де ви зупинилися**, у кожній книзі та відкриває її там. Місце зберігається як абзац угорі екрана, тому не збивається при зміні шрифту, полів, розміру вікна чи перекладі сторінки. Його зберігає браузер: телефон і комп'ютер пам'ятають кожен своє
@@ -240,6 +284,28 @@ TinyOPDS - это простой OPDS сервер, написанный на C#
 ## Что нового в 3.24
 
 - **Имена файлов скачанных книг**: книги можно скачивать с именами их файлов в библиотеке (`Пушкин - Капитанская дочка.epub`) вместо автора и названия латиницей (`Pushkin_Aleksandr_Sergeevich_Kapitanskaya_dochka.epub`). По умолчанию выключено: параметр `OriginalFileNames` в файле настроек или `TINYOPDS_ORIGINALFILENAMES=true` в Docker. Полезно, если читалка сопоставляет книги по имени файла, например синхронизация прогресса KOReader
+
+## Дополнения этого форка: 7z/PPMd, WebP и коллекции INPX
+
+Этот форк TinyOPDS добавляет поддержку больших коллекций Flibusta/Librusec и дополнительных форматов:
+
+- **Архивы 7z и ZIP с PPMd** — FB2/EPUB и обложки могут храниться в `.7z` и в ZIP-архивах с PPMd/BZip2/LZMA/Deflate64 (паки Flibusta FB2 используют PPMd). Чтение идёт через внешний `7z` CLI, если он доступен (быстрее и поддерживает все форматы), с откатом на SharpCompress. Docker-образ включает `p7zip-full`. На Windows положите `7z.exe`/`7za.exe`/`7zz.exe` рядом с `TinyOPDS.exe`, установите 7-Zip или задайте `TINYOPDS_SEVENZIPPATH`; поиск также проверяет `PATH` и `C:\Program Files\7-Zip`. Параллельное извлечение по умолчанию использует 4 потока (`TINYOPDS_7ZIP_CONCURRENCY`).
+- **Обложки WebP** — изображения WebP декодируются через libwebp (встроенные `libwebpdecoder-3.dll` для Windows x86/x64, `libwebp7` в Docker); формат определяется по содержимому, а не только по расширению файла.
+- **Быстрый импорт библиотеки INPX** — укажите `InpxPath` в `TinyOPDS.config` (или `TINYOPDS_INPXPATH` в Docker/окружении) на файл `.inpx`, чтобы проиндексировать коллекцию по метаданным `.inp` без открытия архивов книг. Поддерживаются старый формат 14/15 полей и новый 18-польный с нумерованным `structure.info`; `.inp` декодируются как UTF-8 с откатом на CP1251; удалённые, битые и неподдерживаемые записи пропускаются. Для каждого `.inp` хранится отпечаток, поэтому повторное сканирование импортирует только новые или изменённые файлы. Первый импорт массово снимает/восстанавливает индексы и триггеры и перестраивает FTS-индекс. На тестовой коллекции из 580 925 книг (~96 ГБ PPMd-архивов) импорт метаданных занял около 70–85 с на локальном ПК (повторный запуск ~2 с), база ~750 МБ, RSS ~365 МБ. Корень библиотеки — `LibraryPath`; если он пуст, используется папка с файлом `.inpx`. Архивы могут лежать в корне библиотеки или в подпапках (`.zip` или `.7z`), пути вычисляются относительно корня библиотеки.
+- **Ленивые аннотации** — в индексе INPX аннотаций нет. Они читаются из FB2/EPUB внутри архива при первом показе и кешируются в SQLite (`Books.AnnotationResolved`). Первое открытие страницы может занять несколько секунд, пока извлекаются аннотации; повторные открытия мгновенные. Существующие базы мигрируют автоматически. Обложки/скачивание книг, архив которых ещё не скачан, возвращают 404, а обложка-заглушка не кешируется; как только архив появляется в папке библиотеки (корень или подпапка, `.zip` или `.7z`), обложки и скачивание работают без повторного импорта.
+- **Исправления OPDS и читалки** — записи книг содержат `<summary>` вместе с `<content>` с откатом на аннотацию из тела FB2, если нет `<annotation>`; имена файлов обложек EPUB нормализуются, дубликаты записей обложки в ZIP обрабатываются; отсутствующие значки категорий заменяются существующими; веб-читалка определяет формат по содержимому (MIME sniffing); конвертация EPUB/MOBI улучшена.
+
+Пример расположения INPX:
+
+```
+/books/
+  flibusta_fb2_local_v2.inpx
+  fb2.Flibusta.Net/
+    f.fb2-173909-177717.zip
+    ...
+```
+
+Задайте `InpxPath=/books/flibusta_fb2_local_v2.inpx` (и `LibraryPath=/books`, если ваша сборка не использует папку INPX по умолчанию). Аннотаций в INPX нет; они загружаются по требованию из архивов, как описано выше.
 
 ## Что нового в 3.23
 
