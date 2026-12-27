@@ -114,6 +114,8 @@ namespace TinyOPDS.OPDS
 
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
 
+            Library.LoadAnnotations(paginatedResult.Books);
+
             // Add book entries
             foreach (Book book in paginatedResult.Books)
             {

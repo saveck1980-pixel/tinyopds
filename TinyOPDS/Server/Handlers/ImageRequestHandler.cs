@@ -117,7 +117,7 @@ namespace TinyOPDS.Server
 
                 if (image != null && image.HasImages)
                 {
-                    ImagesCache.Add(image);
+                    if (image.Cacheable) ImagesCache.Add(image);
                 }
 
                 return image;
@@ -149,7 +149,7 @@ namespace TinyOPDS.Server
 
                 if (image != null && image.HasImages)
                 {
-                    ImagesCache.Add(image);
+                    if (image.Cacheable) ImagesCache.Add(image);
                 }
 
                 return image;

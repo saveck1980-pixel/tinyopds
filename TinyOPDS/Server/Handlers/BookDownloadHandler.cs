@@ -355,6 +355,7 @@ namespace TinyOPDS.Server
                 string archivePath, entryName;
                 if (ArchivePath.TrySplit(bookPath, out archivePath, out entryName))
                 {
+                    archivePath = ArchiveLocator.Resolve(archivePath);
                     // Path traversal protection for the archive path
                     if (archivePath.Contains("..") || archivePath.Contains("~"))
                     {

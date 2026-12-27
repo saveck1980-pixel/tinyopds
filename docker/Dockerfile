@@ -4,7 +4,7 @@ FROM debian:bookworm-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        mono-complete libgdiplus libsqlite3-0 libwebp7 \
+        mono-complete libgdiplus libsqlite3-0 libwebp7 p7zip-full \
         gosu tini curl ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 

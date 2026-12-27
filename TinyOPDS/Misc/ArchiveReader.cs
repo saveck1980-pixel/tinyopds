@@ -165,7 +165,39 @@ namespace TinyOPDS
             if (entry.IsDirectory) return Stream.Null;
 
             if (isSevenZip)
+            {
+                if (SevenZipCli.IsAvailable)
+                {
+                    try
+                    {
+                        byte[] data = SevenZipCli.TryExtractEntry(fileName, entry.Key, entry.Size);
+                        if (data != null) return new MemoryStream(data, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.WriteLine(LogLevel.Warning, "7-Zip CLI extract failed for {0}@{1}: {2}; using SharpCompress", fileName, entry.Key, ex.Message);
+                    }
+                }
                 return OpenSevenZipEntry(entry);
+            }
+
+            if (SevenZipCli.IsAvailable && fallbackArchive == null)
+            {
+                // Plain ZIP is much faster in System.IO.Compression; only PPMd/BZip2/LZMA
+                // entries go to the external 7z CLI (or SharpCompress fallback).
+                try
+                {
+                    return ((ZipArchiveEntry)entry.NativeEntry).Open();
+                }
+                catch (InvalidDataException)
+                {
+                    return OpenViaSevenZipCliOrFallback(entry);
+                }
+                catch (NotSupportedException)
+                {
+                    return OpenViaSevenZipCliOrFallback(entry);
+                }
+            }
 
             if (fallbackArchive != null)
                 return OpenZipFallback(entry);
@@ -183,6 +215,23 @@ namespace TinyOPDS
             {
                 return OpenZipFallback(entry);
             }
+        }
+
+        private Stream OpenViaSevenZipCliOrFallback(ArchiveEntryInfo entry)
+        {
+            if (SevenZipCli.IsAvailable)
+            {
+                try
+                {
+                    byte[] data = SevenZipCli.TryExtractEntry(fileName, entry.Key, entry.Size);
+                    if (data != null) return new MemoryStream(data, false);
+                }
+                catch (Exception ex)
+                {
+                    Log.WriteLine(LogLevel.Warning, "7-Zip CLI extract failed for {0}@{1}: {2}; using SharpCompress", fileName, entry.Key, ex.Message);
+                }
+            }
+            return OpenZipFallback(entry);
         }
 
         // Kept in separate non-inlined methods so SharpCompress is loaded only when needed

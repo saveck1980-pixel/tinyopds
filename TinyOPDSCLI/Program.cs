@@ -720,6 +720,8 @@ namespace TinyOPDSCLI
             try
             {
                 string libraryPath = Settings.Default.LibraryPath.SanitizePathName();
+                if (string.IsNullOrEmpty(libraryPath) && !string.IsNullOrEmpty(Settings.Default.InpxPath))
+                    libraryPath = Path.GetDirectoryName(Settings.Default.InpxPath);
                 string sqliteDbPath = GetSQLiteDatabasePath();
 
                 Log.WriteLine("Initializing SQLite database...");
@@ -797,9 +799,10 @@ namespace TinyOPDSCLI
             {
                 Log.WriteLine(LogLevel.Info, "Deleted: \"{0}\"", e.BookPath);
             };
-            // The container watches the library unless the setting is given explicitly
+            // The container watches the library unless the setting is given explicitly.
+            // INPX collections are indexed from the .inpx file, there is no need to scan every archive.
             watcher.IsEnabled = IsContainer && Environment.GetEnvironmentVariable("TINYOPDS_WATCHLIBRARY") == null
-                ? true : Settings.Default.WatchLibrary;
+                ? string.IsNullOrEmpty(Settings.Default.InpxPath) : Settings.Default.WatchLibrary && string.IsNullOrEmpty(Settings.Default.InpxPath);
 
             upnpController.DiscoverCompleted += UpnpController_DiscoverCompleted;
             upnpController.DiscoverAsync(Settings.Default.UseUPnP);
@@ -1014,6 +1017,12 @@ namespace TinyOPDSCLI
         /// </summary>
         private static async Task ScanLibraryAsync()
         {
+            if (!string.IsNullOrEmpty(Settings.Default.InpxPath))
+            {
+                await ImportInpxAsync();
+                return;
+            }
+
             scanner = new FileScanner();
             scanner.OnBookFound += Scanner_OnBookFound;
             scanner.OnInvalidBook += (_, __) => { invalidFiles++; };
@@ -1043,6 +1052,37 @@ namespace TinyOPDSCLI
             // Show the final counters, corrected by the flushes
             UpdateInfo(true);
             Console.WriteLine();
+        }
+
+        private static async Task ImportInpxAsync()
+        {
+            string inpxPath = Settings.Default.InpxPath;
+            Console.WriteLine("Importing INPX {0}", inpxPath);
+            Log.WriteLine(LogLevel.Info, "INPX import started: {0}, library: {1}", inpxPath, Library.LibraryPath);
+
+            scanStartTime = DateTime.Now;
+            InpxImportResult result = null;
+            await Task.Run(() =>
+            {
+                result = InpxImporter.Import(inpxPath, Library.LibraryPath, Library.DatabasePath, msg =>
+                {
+                    Console.WriteLine(msg);
+                    Log.WriteLine(LogLevel.Info, "{0}", msg);
+                });
+            });
+
+            if (result != null)
+            {
+                Library.RefreshStatistics();
+                Console.WriteLine("INPX import: imported {0}, removed {1}, in {2:0.0} s; .inp processed {3}, skipped unchanged {4}, missing archives {5}, deleted skipped {6}, malformed {7}",
+                    result.ImportedBooks, result.RemovedBooks, result.Elapsed.TotalSeconds,
+                    result.ProcessedInpFiles, result.SkippedInpFiles, result.MissingArchives,
+                    result.SkippedDeleted, result.SkippedMalformed);
+                Log.WriteLine(LogLevel.Info,
+                    "INPX import finished: imported {0}, removed {1}, processed {2}, skipped {3}, missingArchives {4}, deleted {5}, malformed {6}, in {7}",
+                    result.ImportedBooks, result.RemovedBooks, result.ProcessedInpFiles, result.SkippedInpFiles,
+                    result.MissingArchives, result.SkippedDeleted, result.SkippedMalformed, result.Elapsed);
+            }
         }
 
         /// <summary>

@@ -47,11 +47,15 @@ namespace TinyOPDS.Data
         public Stream CoverImageStream => cover.ToJpegStream(CoverJpegQuality);
         public Stream ThumbnailImageStream => Thumbnail.ToJpegStream(ThumbnailJpegQuality);
         public bool HasImages => cover != null;
+        // False when the book file/archive is missing: the generated placeholder must not stay cached
+        // forever because the archive may appear later
+        public bool Cacheable { get; private set; }
         public string ID { get; set; }
 
         public CoverImage(Book book)
         {
             cover = null;
+            Cacheable = true;
             ID = book.ID;
             Log.WriteLine(LogLevel.Info, "Creating cover for book: {0}, FilePath: {1}", book.Title, book.FilePath);
 
@@ -62,11 +66,13 @@ namespace TinyOPDS.Data
                     string archivePath, entryName;
                     if (ArchivePath.TrySplit(book.FilePath, out archivePath, out entryName))
                     {
+                        archivePath = ArchiveLocator.Resolve(archivePath);
                         Log.WriteLine(LogLevel.Info, "Processing archive: {0}, entry: {1}", archivePath, entryName);
 
                         if (!File.Exists(archivePath))
                         {
-                            Log.WriteLine(LogLevel.Error, "Archive file not found: {0}", archivePath);
+                            Cacheable = false;
+                            Log.WriteLine(LogLevel.Warning, "Archive file not found: {0}", archivePath);
                             return;
                         }
 
@@ -93,7 +99,8 @@ namespace TinyOPDS.Data
                     {
                         if (!File.Exists(book.FilePath))
                         {
-                            Log.WriteLine(LogLevel.Error, "Book file not found: {0}", book.FilePath);
+                            Cacheable = false;
+                            Log.WriteLine(LogLevel.Warning, "Book file not found: {0}", book.FilePath);
                             return;
                         }
 

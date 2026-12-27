@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace TinyOPDS.Data
 {
@@ -224,8 +225,6 @@ namespace TinyOPDS.Data
                     {
                         try
                         {
-                            db.ExecuteNonQuery("PRAGMA synchronous = OFF");
-                            db.ExecuteNonQuery("PRAGMA journal_mode = MEMORY");
                             db.ExecuteNonQuery("PRAGMA temp_store = MEMORY");
                             db.ExecuteNonQuery("PRAGMA cache_size = 10000");
                             pragmasOptimized = true;
@@ -483,6 +482,83 @@ namespace TinyOPDS.Data
                 }
             } // end of lock
         }
+
+        #region Lazy Annotation Loading
+
+        /// <summary>
+        /// Resolve annotations for INPX-imported books that don't have one yet by extracting
+        /// the FB2/EPUB description from the book archive and caching the result in the database.
+        /// The expensive work runs in parallel, and all results are saved in one transaction.
+        /// </summary>
+        public void LoadAnnotations(IEnumerable<Book> books)
+        {
+            if (books == null) return;
+
+            var pending = books
+                .Where(b => b != null && !b.AnnotationResolved && string.IsNullOrEmpty(b.Annotation))
+                .ToList();
+            if (pending.Count == 0) return;
+
+            int concurrency = 4;
+            int parsed;
+            if (int.TryParse(Environment.GetEnvironmentVariable("TINYOPDS_ANNOTATION_CONCURRENCY"), out parsed) && parsed > 0)
+                concurrency = parsed;
+            concurrency = Math.Max(1, Math.Min(concurrency, pending.Count));
+
+            var results = new AnnotationExtractionResult[pending.Count];
+            if (concurrency == 1)
+            {
+                for (int i = 0; i < pending.Count; i++)
+                    results[i] = AnnotationExtractor.Extract(pending[i]);
+            }
+            else
+            {
+                Parallel.For(0, pending.Count, new ParallelOptions { MaxDegreeOfParallelism = concurrency },
+                    i => results[i] = AnnotationExtractor.Extract(pending[i]));
+            }
+
+            var resolved = new List<KeyValuePair<Book, AnnotationExtractionResult>>();
+            for (int i = 0; i < pending.Count; i++)
+            {
+                var result = results[i];
+                if (result == null) continue;
+                Book book = pending[i];
+                if (result.Resolved)
+                {
+                    book.Annotation = result.Annotation ?? string.Empty;
+                    book.AnnotationResolved = true;
+                    resolved.Add(new KeyValuePair<Book, AnnotationExtractionResult>(book, result));
+                }
+            }
+            if (resolved.Count == 0) return;
+
+            IDbTransaction transaction = null;
+            try
+            {
+                transaction = db.BeginTransactionWithObject();
+                foreach (var item in resolved)
+                {
+                    db.ExecuteNonQueryInTransaction(
+                        "UPDATE Books SET Annotation = @Annotation, AnnotationResolved = 1 WHERE ID = @ID",
+                        transaction,
+                        DatabaseManager.CreateParameter("@Annotation", item.Key.Annotation),
+                        DatabaseManager.CreateParameter("@ID", item.Key.ID));
+                }
+                transaction.Commit();
+                Log.WriteLine(LogLevel.Info, "Loaded and cached {0} annotation(s)", resolved.Count);
+            }
+            catch (Exception ex)
+            {
+                try { transaction?.Rollback(); } catch { }
+                Log.WriteLine(LogLevel.Warning, "Failed to cache {0} annotation(s): {1}", resolved.Count, ex.Message);
+            }
+            finally
+            {
+                transaction?.Dispose();
+            }
+        }
+
+        #endregion
 
         #region Helper Methods for Batch Duplicate Detection
 
@@ -918,7 +994,7 @@ namespace TinyOPDS.Data
             // Exact prefix comparison instead of LIKE: '_' and '%' in file names are LIKE wildcards
             string query = @"
                 SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                       Annotation, DocumentSize, AddedDate
+                       Annotation, AnnotationResolved, DocumentSize, AddedDate
                 FROM Books
                 WHERE substr(FileName, 1, length(@FileNamePrefix)) = @FileNamePrefix COLLATE NOCASE";
 
@@ -1992,6 +2068,10 @@ namespace TinyOPDS.Data
                 Annotation = DatabaseManager.GetString(reader, "Annotation"),
                 DocumentSize = DatabaseManager.GetUInt32(reader, "DocumentSize")
             };
+
+            // INPX books may still need their annotation extracted from the book archive
+            book.AnnotationResolved = !DatabaseManager.HasColumn(reader, "AnnotationResolved")
+                || DatabaseManager.GetBoolean(reader, "AnnotationResolved");
 
             // Map duplicate detection fields if the query selects them
             // (checked explicitly: exception per row is too expensive for search results)

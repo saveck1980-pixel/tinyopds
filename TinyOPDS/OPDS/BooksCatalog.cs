@@ -193,6 +193,9 @@ namespace TinyOPDS.OPDS
             if (searchFor == SearchFor.Genre && startIndex < books.Count)
                 Library.LoadBooksRelations(books.GetRange(startIndex, Math.Min(endIndex, books.Count) - startIndex));
 
+            if (startIndex < books.Count && endIndex > startIndex)
+                Library.LoadAnnotations(books.GetRange(startIndex, Math.Min(endIndex, books.Count) - startIndex));
+
             if (searchFor == SearchFor.Title)
             {
                 if ((pageNumber + 1) * threshold < books.Count)
@@ -420,6 +423,8 @@ namespace TinyOPDS.OPDS
 
             // Prepare for entry creation
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
+
+            Library.LoadAnnotations(books);
 
             // Add book entries
             foreach (Book book in books)

@@ -31,7 +31,9 @@ namespace TinyOPDS.Data
                 DocumentIDTrusted INTEGER DEFAULT 0, -- Is the FB2 ID trusted (from FictionBookEditor)
                 DuplicateKey TEXT,      -- Hash for duplicate detection
                 ReplacedByID TEXT,      -- If this book was replaced by newer version
-                ContentHash TEXT        -- Hash of file content for exact duplicate detection
+                ContentHash TEXT,       -- Hash of file content for exact duplicate detection
+                InpFile TEXT,           -- Source .inp file for books imported from an INPX collection
+                AnnotationResolved INTEGER NOT NULL DEFAULT 1 -- 1 = annotation already parsed/final, 0 = lazy load needed
             )";
 
         public const string CreateAuthorsTable = @"
@@ -125,6 +127,13 @@ namespace TinyOPDS.Data
                 value INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT 0,  -- DateTime as ticks
                 period_days INTEGER DEFAULT NULL        -- For new_books_count - which period was used
+            )";
+
+        public const string CreateInpxFilesTable = @"
+            CREATE TABLE IF NOT EXISTS InpxFiles (
+                Path TEXT PRIMARY KEY,          -- .inp entry name inside the .inpx archive
+                Fingerprint TEXT,               -- size/compressed size/mtime to skip unchanged files
+                UpdatedAt INTEGER NOT NULL DEFAULT 0
             )";
 
         // FTS5 tables for full-text search
@@ -472,26 +481,26 @@ namespace TinyOPDS.Data
         // MODIFIED: Removed Sequence and NumberInSequence from select
         public const string SelectAllBooks = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books b
             WHERE ReplacedByID IS NULL";
 
         public const string SelectBookById = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books WHERE ID = @ID";
 
         public const string SelectBookByFileName = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books WHERE FileName = @FileName";
 
         public const string SelectBooksByAuthor = @"
             SELECT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                   b.Annotation, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted, 
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
                    b.DuplicateKey, b.ReplacedByID, b.ContentHash
             FROM Books b
             INNER JOIN BookAuthors ba ON b.ID = ba.BookID
@@ -501,7 +510,7 @@ namespace TinyOPDS.Data
         // Optimized query for books by sequence
         public const string SelectBooksBySequence = @"
             SELECT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                   b.Annotation, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted, 
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
                    b.DuplicateKey, b.ReplacedByID, b.ContentHash,
                    bs.NumberInSequence
             FROM Books b
@@ -514,7 +523,7 @@ namespace TinyOPDS.Data
         // almost all books have NULL there, so it would walk the whole library instead of one genre
         public const string SelectBooksByGenre = @"
             SELECT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                   b.Annotation, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted, 
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
                    b.DuplicateKey, b.ReplacedByID, b.ContentHash
             FROM Books b
             INNER JOIN BookGenres bg ON b.ID = bg.BookID
@@ -524,7 +533,7 @@ namespace TinyOPDS.Data
         // FIXED: Now searches only in Title field
         public const string SelectBooksByTitleFTS = @"
             SELECT DISTINCT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                   b.Annotation, b.DocumentSize, b.AddedDate
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate
             FROM Books b
             INNER JOIN BooksFTS fts ON b.ID = fts.BookID
             WHERE BooksFTS MATCH @SearchPattern
@@ -537,7 +546,7 @@ namespace TinyOPDS.Data
         // Fallback LIKE search for books
         public const string SelectBooksByTitleLike = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate
             FROM Books 
             WHERE replace(replace(Title, 'ё', 'е'), 'Ё', 'Е') LIKE '%' || @Title || '%' COLLATE NOCASE
               AND ReplacedByID IS NULL
@@ -545,7 +554,7 @@ namespace TinyOPDS.Data
 
         public const string SelectNewBooks = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate
             FROM Books 
             WHERE AddedDate >= @FromDate
               AND ReplacedByID IS NULL";
@@ -872,7 +881,7 @@ namespace TinyOPDS.Data
 
         public const string SelectNewBooksPaginatedByDate = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate
             FROM Books 
             WHERE AddedDate >= @FromDate AND ReplacedByID IS NULL
             ORDER BY AddedDate DESC
@@ -881,7 +890,7 @@ namespace TinyOPDS.Data
         // GLOB uses the FileName index; the folder separator is '\' on Windows and '/' on Linux and macOS
         public const string SelectBooksInFolderPaginated = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate
             FROM Books
             WHERE (FileName GLOB @Folder || '/*' OR FileName GLOB @Folder || '\*') AND ReplacedByID IS NULL
             ORDER BY AddedDate DESC
@@ -897,7 +906,7 @@ namespace TinyOPDS.Data
 
         public const string SelectNewBooksPaginatedByTitle = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate
             FROM Books 
             WHERE AddedDate >= @FromDate AND ReplacedByID IS NULL
             ORDER BY Title COLLATE NOCASE
@@ -953,14 +962,14 @@ namespace TinyOPDS.Data
 
         public const string SelectBookByTrustedID = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books 
             WHERE ID = @ID AND DocumentIDTrusted = 1 AND ReplacedByID IS NULL";
 
         public const string SelectBooksByDuplicateKey = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books 
             WHERE DuplicateKey = @DuplicateKey AND ReplacedByID IS NULL
@@ -968,7 +977,7 @@ namespace TinyOPDS.Data
 
         public const string SelectBookByContentHash = @"
             SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate,
-                   Annotation, DocumentSize, AddedDate, DocumentIDTrusted, 
+                   Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted,
                    DuplicateKey, ReplacedByID, ContentHash
             FROM Books 
             WHERE ContentHash = @ContentHash AND ReplacedByID IS NULL";
@@ -991,7 +1000,7 @@ namespace TinyOPDS.Data
         public const string SelectBooksWithDetailsByDuplicateKey = @"
             SELECT 
                 b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                b.Annotation, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted, 
+                b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
                 b.DuplicateKey, b.ReplacedByID, b.ContentHash,
                 'AUTHOR' as ItemType,
                 a.Name as ItemName
@@ -1004,7 +1013,7 @@ namespace TinyOPDS.Data
     
             SELECT 
                 b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
-                b.Annotation, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted, 
+                b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
                 b.DuplicateKey, b.ReplacedByID, b.ContentHash,
                 'TRANSLATOR' as ItemType,
                 t.Name as ItemName

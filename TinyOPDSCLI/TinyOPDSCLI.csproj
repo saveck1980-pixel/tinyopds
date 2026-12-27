@@ -87,6 +87,9 @@
   <!-- ============== LINKED SOURCE FILES FROM TINYOPDS ============== -->
   <ItemGroup>
     <!-- Data Layer -->
+    <Compile Include="..\TinyOPDS\Data\AnnotationExtractor.cs">
+      <Link>Data\AnnotationExtractor.cs</Link>
+    </Compile>
     <Compile Include="..\TinyOPDS\Data\AuthorSearchMethod.cs">
       <Link>Data\AuthorSearchMethod.cs</Link>
     </Compile>
@@ -208,6 +211,9 @@
     <Compile Include="..\TinyOPDS\Scanners\FileScanner.cs">
       <Link>Scanners\FileScanner.cs</Link>
     </Compile>
+    <Compile Include="..\TinyOPDS\Scanners\InpxImporter.cs">
+      <Link>Scanners\InpxImporter.cs</Link>
+    </Compile>
     <Compile Include="..\TinyOPDS\Scanners\ScannerEvents.cs">
       <Link>Scanners\ScannerEvents.cs</Link>
     </Compile>
@@ -249,11 +255,17 @@
     <Compile Include="..\TinyOPDS\Misc\StringUtils.cs">
       <Link>Misc\StringUtils.cs</Link>
     </Compile>
+    <Compile Include="..\TinyOPDS\Misc\ArchiveLocator.cs">
+      <Link>Misc\ArchiveLocator.cs</Link>
+    </Compile>
     <Compile Include="..\TinyOPDS\Misc\ArchiveReader.cs">
       <Link>Misc\ArchiveReader.cs</Link>
     </Compile>
     <Compile Include="..\TinyOPDS\Misc\ImageFormatDetector.cs">
       <Link>Misc\ImageFormatDetector.cs</Link>
+    </Compile>
+    <Compile Include="..\TinyOPDS\Misc\SevenZipCli.cs">
+      <Link>Misc\SevenZipCli.cs</Link>
     </Compile>
     <Compile Include="..\TinyOPDS\Misc\WebPDecoder.cs">
       <Link>Misc\WebPDecoder.cs</Link>

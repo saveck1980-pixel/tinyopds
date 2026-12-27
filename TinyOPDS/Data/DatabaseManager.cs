@@ -147,13 +147,16 @@ namespace TinyOPDS.Data
                 ExecuteNonQuery("PRAGMA foreign_keys = ON");
 
                 // Aggressive optimizations for all platforms
-                ExecuteNonQuery("PRAGMA journal_mode = MEMORY");
-                ExecuteNonQuery("PRAGMA synchronous = OFF");
+                // WAL lets readers run while the INPX importer writes on its own connection.
+                // Mono's provider blocks the second connection with WAL, so Unix uses DELETE; tests
+                // on the NAS run Mono (single writer, short batches), Windows uses WAL.
+                ExecuteNonQuery(Utils.IsWindows ? "PRAGMA journal_mode = WAL" : "PRAGMA journal_mode = DELETE");
+                ExecuteNonQuery("PRAGMA synchronous = NORMAL");
                 ExecuteNonQuery("PRAGMA cache_size = -64000");
                 ExecuteNonQuery("PRAGMA temp_store = MEMORY");
                 ExecuteNonQuery("PRAGMA mmap_size = 268435456");
                 ExecuteNonQuery("PRAGMA page_size = 4096");
-                ExecuteNonQuery("PRAGMA busy_timeout = 10000");
+                ExecuteNonQuery("PRAGMA busy_timeout = 120000");
 
                 Log.WriteLine("Applied SQLite performance optimizations");
             }
@@ -404,6 +407,9 @@ namespace TinyOPDS.Data
                 // Create library statistics table
                 ExecuteNonQuery(DatabaseSchema.CreateLibraryStatsTable);
 
+                // Track INPX .inp files imported into the catalog
+                ExecuteNonQuery(DatabaseSchema.CreateInpxFilesTable);
+
                 // Create FTS5 tables
                 ExecuteNonQuery(DatabaseSchema.CreateBooksFTSTable);
                 ExecuteNonQuery(DatabaseSchema.CreateAuthorsFTSTable);
@@ -532,8 +538,7 @@ namespace TinyOPDS.Data
             }
 
             if (version < 4 && Convert.ToInt32(ExecuteScalar("PRAGMA user_version") ?? 0) >= 3)
-            {
-                // Older versions indexed "ё" as is, and "желтые" didn't find "Жёлтые": the triggers
+            {                // Older versions indexed "ё" as is, and "желтые" didn't find "Жёлтые": the triggers
                 // are replaced with ones that fold "ё" to "е" and the indexes are rebuilt
                 Log.WriteLine("Rebuilding full-text indexes...");
                 IDbTransaction tx = BeginTransactionWithObject();
@@ -567,6 +572,74 @@ namespace TinyOPDS.Data
                 {
                     tx.Dispose();
                 }
+            }
+
+            if (Convert.ToInt32(ExecuteScalar("PRAGMA user_version") ?? 0) < 5)
+            {
+                // INPX support: remember the source .inp file of each imported book and the
+                // fingerprints of already imported .inp entries for incremental imports
+                bool hasInpFile = HasColumn("Books", "InpFile");
+                IDbTransaction tx = BeginTransactionWithObject();
+                try
+                {
+                    if (!hasInpFile)
+                        ExecuteNonQueryInTransaction("ALTER TABLE Books ADD COLUMN InpFile TEXT", tx);
+                    ExecuteNonQueryInTransaction(DatabaseSchema.CreateInpxFilesTable, tx);
+                    ExecuteNonQueryInTransaction("CREATE INDEX IF NOT EXISTS idx_books_inpfile ON Books(InpFile)", tx);
+                    ExecuteNonQueryInTransaction("PRAGMA user_version = 5", tx);
+                    tx.Commit();
+                }
+                catch (Exception ex)
+                {
+                    tx.Rollback();
+                    Log.WriteLine(LogLevel.Error, "Error applying INPX schema migration: {0}", ex.Message);
+                    throw;
+                }
+                finally
+                {
+                    tx.Dispose();
+                }
+            }
+            if (Convert.ToInt32(ExecuteScalar("PRAGMA user_version") ?? 0) < 6)
+            {
+                // Lazy annotations for INPX books: metadata import leaves AnnotationResolved=0
+                bool hasAnnotationResolved = HasColumn("Books", "AnnotationResolved");
+                IDbTransaction tx = BeginTransactionWithObject();
+                try
+                {
+                    if (!hasAnnotationResolved)
+                    {
+                        ExecuteNonQueryInTransaction("ALTER TABLE Books ADD COLUMN AnnotationResolved INTEGER NOT NULL DEFAULT 1", tx);
+                        ExecuteNonQueryInTransaction(
+                            "UPDATE Books SET AnnotationResolved = 0 WHERE InpFile IS NOT NULL AND (Annotation IS NULL OR Annotation = '')", tx);
+                    }
+                    ExecuteNonQueryInTransaction("PRAGMA user_version = 6", tx);
+                    tx.Commit();
+                }
+                catch (Exception ex)
+                {
+                    tx.Rollback();
+                    Log.WriteLine(LogLevel.Error, "Error applying annotation schema migration: {0}", ex.Message);
+                    throw;
+                }
+                finally
+                {
+                    tx.Dispose();
+                }
+            }
+        }
+
+        private bool HasColumn(string table, string column)
+        {
+            try
+            {
+                var columns = ExecuteQuery("PRAGMA table_info(" + table + ")",
+                    reader => reader.GetString(1));
+                return columns.Any(c => string.Equals(c, column, StringComparison.OrdinalIgnoreCase));
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -1308,10 +1381,12 @@ namespace TinyOPDS.Data
 
         public IDataReader ExecuteReader(string sql, params IDbDataParameter[] parameters)
         {
+            IDbCommand command;
+            IDataReader reader;
             lock (connectionLock)
             {
                 _lastAccessTime = DateTime.Now;
-                var command = SqliteConnectionFactory.CreateCommand(sql, connection);
+                command = SqliteConnectionFactory.CreateCommand(sql, connection);
                 if (parameters != null)
                 {
                     foreach (var param in parameters)
@@ -1319,8 +1394,71 @@ namespace TinyOPDS.Data
                         command.Parameters.Add(param);
                     }
                 }
-                return command.ExecuteReader();
+                reader = command.ExecuteReader();
             }
+            return new CommandDisposingDataReader(reader, command);
+        }
+
+        /// <summary>
+        /// Closes the reader and disposes the command created by ExecuteReader: Mono.Data.Sqlite can keep
+        /// the prepared statement/native lock open until the command itself is disposed
+        /// </summary>
+        private sealed class CommandDisposingDataReader : IDataReader
+        {
+            private readonly IDataReader reader;
+            private readonly IDbCommand command;
+            private bool disposed;
+
+            public CommandDisposingDataReader(IDataReader reader, IDbCommand command)
+            {
+                this.reader = reader;
+                this.command = command;
+            }
+
+            public void Close()
+            {
+                if (disposed) return;
+                try { reader.Close(); }
+                finally
+                {
+                    reader.Dispose();
+                    command.Dispose();
+                    disposed = true;
+                }
+            }
+
+            public void Dispose() { Close(); }
+            public int Depth { get { return reader.Depth; } }
+            public bool IsClosed { get { return disposed || reader.IsClosed; } }
+            public int RecordsAffected { get { return reader.RecordsAffected; } }
+            public bool Read() { return reader.Read(); }
+            public bool NextResult() { return reader.NextResult(); }
+            public DataTable GetSchemaTable() { return reader.GetSchemaTable(); }
+            public string GetName(int i) { return reader.GetName(i); }
+            public int GetOrdinal(string name) { return reader.GetOrdinal(name); }
+            public object GetValue(int i) { return reader.GetValue(i); }
+            public bool IsDBNull(int i) { return reader.IsDBNull(i); }
+            public int FieldCount { get { return reader.FieldCount; } }
+            public object this[int i] { get { return reader[i]; } }
+            public object this[string name] { get { return reader[name]; } }
+            public bool GetBoolean(int i) { return reader.GetBoolean(i); }
+            public byte GetByte(int i) { return reader.GetByte(i); }
+            public long GetBytes(int i, long fieldOffset, byte[] buffer, int bufferoffset, int length) { return reader.GetBytes(i, fieldOffset, buffer, bufferoffset, length); }
+            public char GetChar(int i) { return reader.GetChar(i); }
+            public long GetChars(int i, long fieldoffset, char[] buffer, int bufferoffset, int length) { return reader.GetChars(i, fieldoffset, buffer, bufferoffset, length); }
+            public IDataReader GetData(int i) { return reader.GetData(i); }
+            public string GetString(int i) { return reader.GetString(i); }
+            public string GetDataTypeName(int i) { return reader.GetDataTypeName(i); }
+            public DateTime GetDateTime(int i) { return reader.GetDateTime(i); }
+            public decimal GetDecimal(int i) { return reader.GetDecimal(i); }
+            public double GetDouble(int i) { return reader.GetDouble(i); }
+            public Type GetFieldType(int i) { return reader.GetFieldType(i); }
+            public float GetFloat(int i) { return reader.GetFloat(i); }
+            public Guid GetGuid(int i) { return reader.GetGuid(i); }
+            public short GetInt16(int i) { return reader.GetInt16(i); }
+            public int GetInt32(int i) { return reader.GetInt32(i); }
+            public long GetInt64(int i) { return reader.GetInt64(i); }
+            public int GetValues(object[] values) { return reader.GetValues(values); }
         }
 
         public List<T> ExecuteQuery<T>(string sql, Func<IDataReader, T> mapper, params IDbDataParameter[] parameters)

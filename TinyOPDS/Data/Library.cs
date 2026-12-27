@@ -29,6 +29,7 @@ namespace TinyOPDS.Data
         private static DatabaseManager db;
         private static BookRepository bookRepository;
         private static string databaseFullPath;
+        public static string DatabasePath { get { return databaseFullPath; } }
         private static List<Genre> genres;
         private static Dictionary<string, string> soundexedGenres;
         private static readonly TimeSpan[] periods = new TimeSpan[7];
@@ -1902,6 +1903,14 @@ namespace TinyOPDS.Data
         public static void LoadBooksRelations(IEnumerable<Book> books)
         {
             bookRepository?.LoadBooksRelations(books);
+        }
+
+        /// <summary>
+        /// Extract and cache annotations for INPX-imported books on their first display
+        /// </summary>
+        public static void LoadAnnotations(IEnumerable<Book> books)
+        {
+            bookRepository?.LoadAnnotations(books);
         }
 
         /// <summary>

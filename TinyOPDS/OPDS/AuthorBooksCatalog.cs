@@ -244,6 +244,9 @@ namespace TinyOPDS.OPDS
 
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
 
+            if (startIndex < books.Count && endIndex > startIndex)
+                Library.LoadAnnotations(books.Skip(startIndex).Take(endIndex - startIndex));
+
             // Add book entries
             for (int i = startIndex; i < endIndex; i++)
             {

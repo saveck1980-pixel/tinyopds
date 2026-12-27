@@ -61,6 +61,34 @@ namespace TinyOPDS.Scanner
             SkippedFiles = 0;
 
             BackgroundWorker scanner = new BackgroundWorker();
+            string inpxPath = Properties.Settings.Default.InpxPath;
+            if (!string.IsNullOrEmpty(inpxPath))
+            {
+                scanner.DoWork += (__, ___) =>
+                {
+                    try
+                    {
+                        string libraryPath = Library.LibraryPath;
+                        if (string.IsNullOrEmpty(libraryPath))
+                        {
+                            libraryPath = System.IO.Path.GetDirectoryName(inpxPath);
+                            Library.LibraryPath = libraryPath;
+                        }
+                        InpxImporter.Import(inpxPath, libraryPath, Library.DatabasePath, msg => Log.WriteLine(LogLevel.Info, "{0}", msg));
+                        Library.RefreshStatistics();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.WriteLine(LogLevel.Error, "INPX import failed: {0}", ex.Message);
+                    }
+                    Status = FileScannerStatus.STOPPED;
+                    OnScanCompleted?.Invoke(this, new EventArgs());
+                };
+                Status = FileScannerStatus.SCANNING;
+                scanner.RunWorkerAsync();
+                return;
+            }
+
             scanner.DoWork += (__, ___) =>
             {
                 ScanDirectory(new DirectoryInfo(Path));

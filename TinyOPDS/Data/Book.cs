@@ -60,6 +60,7 @@ namespace TinyOPDS.Data
                 FileName = FileName.Substring(Library.LibraryPath.Length + 1);
             }
             Title = Annotation = Language = string.Empty;
+            AnnotationResolved = true;
             BookDate = DocumentDate = DateTime.MinValue;
             Authors = new List<string>();
             Translators = new List<string>();
@@ -157,6 +158,8 @@ namespace TinyOPDS.Data
         }
 
         public string Annotation { get; set; }
+        // False for INPX-imported books whose annotation still has to be extracted from the archive
+        public bool AnnotationResolved { get; set; }
         public UInt32 DocumentSize { get; set; }
         public List<string> Authors { get; set; }
         public List<string> Translators { get; set; }

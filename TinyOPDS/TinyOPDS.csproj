@@ -85,6 +85,7 @@
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
     <!-- Data Layer -->
+    <Compile Include="Data\AnnotationExtractor.cs" />
     <Compile Include="Data\AuthorSearchMethod.cs" />
     <Compile Include="Data\Book.cs" />
     <Compile Include="Data\BookBatchWriter.cs" />
@@ -128,6 +129,7 @@
     <Compile Include="Parsers\FB2Parser.cs" />
     <!-- Scanners -->
     <Compile Include="Scanners\FileScanner.cs" />
+    <Compile Include="Scanners\InpxImporter.cs" />
     <Compile Include="Scanners\ScannerEvents.cs" />
     <Compile Include="Scanners\Watcher.cs" />
     <Compile Include="Scanners\ZipScanner.cs" />
@@ -143,8 +145,10 @@
     <Compile Include="Misc\PortableSettingsProviderBase.cs" />
     <Compile Include="Misc\ServiceTools.cs" />
     <Compile Include="Misc\StringUtils.cs" />
+    <Compile Include="Misc\ArchiveLocator.cs" />
     <Compile Include="Misc\ArchiveReader.cs" />
     <Compile Include="Misc\ImageFormatDetector.cs" />
+    <Compile Include="Misc\SevenZipCli.cs" />
     <Compile Include="Misc\WebPDecoder.cs" />
     <Compile Include="Misc\UpdateChecker.cs" />
     <Compile Include="Misc\UpdateInstaller.cs" />

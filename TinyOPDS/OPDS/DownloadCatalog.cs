@@ -164,17 +164,23 @@ namespace TinyOPDS.OPDS
 
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
 
-            // Add book entries
+            // Load full book data (authors, genres, sequences) for the page first, so the
+            // annotations of INPX books can be resolved in one parallel batch
+            var fullBooks = new System.Collections.Generic.List<Book>();
             foreach (var book in books)
             {
-                // Load full book data including authors, genres, sequences
                 Book fullBook = Library.GetBook(book.ID);
                 if (fullBook == null) continue;
-
                 // Transfer LastDownloadDate from the book returned by GetRecentDownloads/GetDownloadsAlphabetic
                 // to the fullBook object (which doesn't have this info)
                 fullBook.LastDownloadDate = book.LastDownloadDate;
+                fullBooks.Add(fullBook);
+            }
+            Library.LoadAnnotations(fullBooks);
 
+            // Add book entries
+            foreach (Book fullBook in fullBooks)
+            {
                 XElement entry = new XElement("entry",
                     new XElement("updated", DateTime.UtcNow.ToUniversalTime()),
                     new XElement("id", "tag:book:" + fullBook.ID),
