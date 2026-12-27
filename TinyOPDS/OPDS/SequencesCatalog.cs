@@ -27,7 +27,7 @@ namespace TinyOPDS.OPDS
         public XDocument GetCatalog(string searchPattern, int threshold = 100)
         {
             if (!string.IsNullOrEmpty(searchPattern))
-                searchPattern = Uri.UnescapeDataString(searchPattern).Replace('+', ' ');
+                searchPattern = Utils.UrlDecode(searchPattern);
 
             XDocument doc = new XDocument(
                 // Add root element and namespaces

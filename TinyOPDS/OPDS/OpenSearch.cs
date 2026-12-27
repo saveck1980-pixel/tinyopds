@@ -43,7 +43,7 @@ namespace TinyOPDS.OPDS
         public XDocument Search(string searchPattern, string searchType = "", bool fb2Only = false, int pageNumber = 0)
         {
             if (!string.IsNullOrEmpty(searchPattern))
-                searchPattern = Uri.UnescapeDataString(searchPattern).Replace('+', ' ').Trim().ToLower();
+                searchPattern = Utils.UrlDecode(searchPattern).Trim().ToLower();
 
             Log.WriteLine(LogLevel.Info, "OpenSearch.Search: pattern='{0}', searchType='{1}'", searchPattern, searchType);
 

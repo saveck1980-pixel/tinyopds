@@ -118,7 +118,7 @@ namespace TinyOPDS.OPDS
             {
                 try
                 {
-                    searchPattern = Uri.UnescapeDataString(searchPattern).Replace('+', ' ');
+                    searchPattern = Utils.UrlDecode(searchPattern);
                     Log.WriteLine(LogLevel.Info, "AuthorsCatalog search pattern decoded: '{0}', isOpenSearch: {1}", searchPattern, isOpenSearch);
                 }
                 catch (Exception ex)

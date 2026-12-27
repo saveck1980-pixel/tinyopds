@@ -217,7 +217,7 @@ namespace TinyOPDS.Server
             {
                 if (pair.StartsWith(key + "=", StringComparison.Ordinal))
                 {
-                    return Uri.UnescapeDataString(pair.Substring(key.Length + 1).Replace('+', ' '));
+                    return Utils.UrlDecode(pair.Substring(key.Length + 1));
                 }
             }
             return null;

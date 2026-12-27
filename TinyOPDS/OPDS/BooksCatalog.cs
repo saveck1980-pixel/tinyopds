@@ -73,7 +73,23 @@ namespace TinyOPDS.OPDS
         /// <returns></returns>
         private XDocument GetCatalog(string searchPattern, SearchFor searchFor, bool acceptFB2, int threshold = 100, bool isOpenSearch = false)
         {
-            if (!string.IsNullOrEmpty(searchPattern)) searchPattern = Uri.UnescapeDataString(searchPattern).Replace('+', ' ');
+            int pageNumber = 0;
+            if (!string.IsNullOrEmpty(searchPattern))
+            {
+                // Pagination is appended as a raw "/N" suffix; a literal slash in a series name
+                // is URL-encoded as %2F, so split the suffix before decoding the name.
+                int pageSlash = searchPattern.LastIndexOf('/');
+                if (pageSlash > 0)
+                {
+                    int parsedPage;
+                    if (int.TryParse(searchPattern.Substring(pageSlash + 1), out parsedPage) && parsedPage >= 0)
+                    {
+                        pageNumber = parsedPage;
+                        searchPattern = searchPattern.Substring(0, pageSlash);
+                    }
+                }
+                searchPattern = Utils.UrlDecode(searchPattern);
+            }
 
             // Create proper title based on search type
             string feedTitle;
@@ -124,15 +140,6 @@ namespace TinyOPDS.OPDS
                     // Add links
                     Links.opensearch, Links.search, Links.start)
                 );
-
-            int pageNumber = 0;
-            // Extract and remove page number from the search pattern
-            int j = searchPattern.IndexOf('/');
-            if (j > 0)
-            {
-                int.TryParse(searchPattern.Substring(j + 1), out pageNumber);
-                searchPattern = searchPattern.Substring(0, j);
-            }
 
             // Get books
             string catalogType = string.Empty;
@@ -375,9 +382,9 @@ namespace TinyOPDS.OPDS
         {
             // Decode parameters
             if (!string.IsNullOrEmpty(author))
-                author = Uri.UnescapeDataString(author).Replace('+', ' ');
+                author = Utils.UrlDecode(author);
             if (!string.IsNullOrEmpty(sequence))
-                sequence = Uri.UnescapeDataString(sequence).Replace('+', ' ');
+                sequence = Utils.UrlDecode(sequence);
 
             Log.WriteLine(LogLevel.Info, "GetCatalogByAuthorAndSequence: author='{0}', sequence='{1}'", author, sequence);
 
@@ -401,12 +408,6 @@ namespace TinyOPDS.OPDS
             books = books.Where(b => b.Authors != null &&
                                     b.Authors.Any(a => a.Equals(author, StringComparison.OrdinalIgnoreCase)))
                          .ToList();
-
-            // Filter by format if needed
-            if (!acceptFB2)
-            {
-                books = books.Where(b => System.IO.Path.GetExtension(b.FileName).ToLower() != ".fb2").ToList();
-            }
 
             // Sort books by sequence number (using the new Sequences structure)
             books = books.OrderBy(b =>

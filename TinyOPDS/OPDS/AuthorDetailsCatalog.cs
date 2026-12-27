@@ -36,7 +36,7 @@ namespace TinyOPDS.OPDS
                 try
                 {
                     string originalAuthor = author;
-                    author = Uri.UnescapeDataString(author).Replace('+', ' ');
+                    author = Utils.UrlDecode(author);
                     Log.WriteLine(LogLevel.Info, "AuthorDetailsCatalog author name decoded: '{0}' -> '{1}'", originalAuthor, author);
                 }
                 catch (Exception ex)

@@ -30,7 +30,7 @@ namespace TinyOPDS.OPDS
             {
                 try
                 {
-                    searchPattern = Uri.UnescapeDataString(searchPattern).Replace('+', ' ');
+                    searchPattern = Utils.UrlDecode(searchPattern);
                     Log.WriteLine(LogLevel.Info, "GenresCatalog search pattern decoded: '{0}'", searchPattern);
                 }
                 catch (Exception ex)

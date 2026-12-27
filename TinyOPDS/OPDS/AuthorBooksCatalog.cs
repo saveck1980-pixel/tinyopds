@@ -42,7 +42,7 @@ namespace TinyOPDS.OPDS
                 try
                 {
                     string originalAuthor = author;
-                    author = Uri.UnescapeDataString(author).Replace('+', ' ');
+                    author = Utils.UrlDecode(author);
                     Log.WriteLine(LogLevel.Info, "GetSeriesCatalog author name decoded: '{0}' -> '{1}'", originalAuthor, author);
                 }
                 catch (Exception ex)
@@ -109,7 +109,7 @@ namespace TinyOPDS.OPDS
                 try
                 {
                     string originalAuthor = author;
-                    author = Uri.UnescapeDataString(author).Replace('+', ' ');
+                    author = Utils.UrlDecode(author);
                     Log.WriteLine(LogLevel.Info, "GetBooksCatalog author name decoded: '{0}' -> '{1}'", originalAuthor, author);
                 }
                 catch (Exception ex)

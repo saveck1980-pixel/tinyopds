@@ -93,6 +93,24 @@ namespace TinyOPDS
         private static string serviceFilesLocation;
 
         /// <summary>
+        /// Decode a value from a URL path segment or query. A raw '+' is a space in form encoding,
+        /// while a literal plus produced by Uri.EscapeDataString is %2B and must stay '+'.
+        /// </summary>
+        public static string UrlDecode(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            string withSpaces = value.Replace('+', ' ');
+            try
+            {
+                return Uri.UnescapeDataString(withSpaces);
+            }
+            catch (UriFormatException)
+            {
+                return withSpaces;
+            }
+        }
+
+        /// <summary>
         /// Check current account privileges
         /// </summary>
         /// <returns>if we are not an Administrator, return false</returns>
