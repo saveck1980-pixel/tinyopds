@@ -127,7 +127,7 @@ namespace TinyOPDS.Scanner
         public void ScanFile(string fullName)
         {
             Book book = null;
-            string ext = Path.GetExtension(fullName).ToLower();
+            string ext = Path.GetExtension(fullName);
 
             // Process accepted files
             try
@@ -137,15 +137,15 @@ namespace TinyOPDS.Scanner
                     SkippedFiles++;
                     OnFileSkipped?.Invoke(this, new FileSkippedEventArgs(SkippedFiles));
                 }
-                else if (ext.Contains(".epub"))
+                else if (ext.Equals(".epub", StringComparison.OrdinalIgnoreCase))
                 {
                     book = new ePubParser().Parse(fullName);
                 }
-                else if (ext.Contains(".fb2"))
+                else if (ext.Equals(".fb2", StringComparison.OrdinalIgnoreCase))
                 {
                     book = new FB2Parser().Parse(fullName);
                 }
-                else if (ext.Contains(".zip") || ext.Contains(".7z"))
+                else if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase) || ext.Equals(".7z", StringComparison.OrdinalIgnoreCase))
                 {
                     zipScanner = new ZipScanner(fullName);
                     zipScanner.OnBookFound += (object sender, BookFoundEventArgs e) => { OnBookFound?.Invoke(sender, e); };

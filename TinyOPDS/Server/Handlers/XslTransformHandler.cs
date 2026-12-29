@@ -27,6 +27,15 @@ namespace TinyOPDS.Server
     {
         private readonly XslCompiledTransform xslTransform = new XslCompiledTransform();
         private readonly object xslLock = new object();
+        private readonly object argsCacheLock = new object();
+        private XsltArgumentList cachedArgs;
+        private int cachedBooksCount = -1;
+        private string cachedLanguage;
+        private bool cachedDarkTheme;
+        private bool cachedUploadEnabled;
+        private int cachedMaxUploadMB;
+        private string cachedServerName;
+        private string cachedUploadedIds;
 
         // Added to the script URLs: mobile Chrome kept an old script despite no-cache, a new build gives new URLs
         private static readonly string scriptsVersion = GetScriptsVersion();
@@ -95,36 +104,25 @@ namespace TinyOPDS.Server
         }
 
         /// <summary>
-        /// Transforms OPDS XML to HTML using XSL template
+        /// Transforms OPDS XML to HTML using XSL template (lock-free in Release, UTF-8)
         /// </summary>
         public string TransformToHtml(string xml)
         {
             try
             {
+#if DEBUG
                 lock (xslLock)
                 {
-#if DEBUG
-                    // Reload XSL in debug mode for easier development
                     InitializeXslTransform();
+                }
 #endif
-                    using (var htmlStream = new MemoryStream())
-                    using (var stringReader = new StringReader(xml))
-                    {
-                        var xPathDoc = new XPathDocument(stringReader);
-                        var writer = new XmlTextWriter(htmlStream, null);
-
-                        // Create XSL arguments with all parameters
-                        XsltArgumentList args = CreateXsltArguments();
-
-                        xslTransform.Transform(xPathDoc, args, writer);
-
-                        htmlStream.Position = 0;
-
-                        using (var streamReader = new StreamReader(htmlStream))
-                        {
-                            return streamReader.ReadToEnd();
-                        }
-                    }
+                using (var stringReader = new StringReader(xml))
+                using (var stringWriter = new Utf8StringWriter())
+                {
+                    var xPathDoc = new XPathDocument(stringReader);
+                    XsltArgumentList args = GetOrCreateXsltArguments();
+                    xslTransform.Transform(xPathDoc, args, stringWriter);
+                    return stringWriter.ToString();
                 }
             }
             catch (Exception ex)
@@ -134,10 +132,46 @@ namespace TinyOPDS.Server
             }
         }
 
+        private XsltArgumentList GetOrCreateXsltArguments()
+        {
+            int booksCount = Library.Count;
+            string language = Localizer.Language;
+            bool darkTheme = Properties.Settings.Default.DarkThemeOnWeb;
+            bool uploadEnabled = UploadHandler.IsEnabled;
+            int maxUploadMB = Properties.Settings.Default.MaxUploadSizeMB;
+            string serverName = Properties.Settings.Default.ServerName;
+            string uploadedIds = uploadEnabled ? string.Join(",", Library.GetUploadedBookIds()) : null;
+
+            lock (argsCacheLock)
+            {
+                if (cachedArgs != null &&
+                    cachedBooksCount == booksCount &&
+                    cachedLanguage == language &&
+                    cachedDarkTheme == darkTheme &&
+                    cachedUploadEnabled == uploadEnabled &&
+                    cachedMaxUploadMB == maxUploadMB &&
+                    cachedServerName == serverName &&
+                    cachedUploadedIds == uploadedIds)
+                {
+                    return cachedArgs;
+                }
+
+                cachedArgs = CreateXsltArguments(booksCount, darkTheme, uploadEnabled, maxUploadMB, uploadedIds);
+                cachedBooksCount = booksCount;
+                cachedLanguage = language;
+                cachedDarkTheme = darkTheme;
+                cachedUploadEnabled = uploadEnabled;
+                cachedMaxUploadMB = maxUploadMB;
+                cachedServerName = serverName;
+                cachedUploadedIds = uploadedIds;
+                return cachedArgs;
+            }
+        }
+
         /// <summary>
         /// Creates XSLT argument list with all necessary parameters
         /// </summary>
-        private XsltArgumentList CreateXsltArguments()
+        private XsltArgumentList CreateXsltArguments(int booksCount, bool darkTheme, bool uploadEnabled, int maxUploadMB, string uploadedIds)
         {
             XsltArgumentList args = new XsltArgumentList();
 
@@ -145,26 +179,25 @@ namespace TinyOPDS.Server
             args.AddParam("serverVersion", "", Utils.ServerVersionName.Replace("running on ", ""));
 
             // Library name with book count and proper plural form
-            var booksCount = Library.Count;
             var books = StringUtils.ApplyPluralForm(booksCount, Localizer.Language, string.Format(Localizer.Text("{0} books"), booksCount));
             string libName = string.Format("{0}: {1}", Properties.Settings.Default.ServerName, books);
             args.AddParam("libName", "", libName);
             args.AddParam("scriptsVersion", "", scriptsVersion);
-            if (Properties.Settings.Default.DarkThemeOnWeb)
+            if (darkTheme)
             {
                 args.AddParam("darkTheme", "", "dark");
             }
 
             // Book uploads (double click on the logo), the script is added only when they are enabled
-            if (UploadHandler.IsEnabled)
+            if (uploadEnabled)
             {
-                args.AddParam("uploadMaxMB", "", Properties.Settings.Default.MaxUploadSizeMB.ToString());
-                args.AddParam("uploadTooLarge", "", string.Format(Localizer.Text("The file is too large, maximum is {0} MB"), Properties.Settings.Default.MaxUploadSizeMB));
+                args.AddParam("uploadMaxMB", "", maxUploadMB.ToString());
+                args.AddParam("uploadTooLarge", "", string.Format(Localizer.Text("The file is too large, maximum is {0} MB"), maxUploadMB));
                 args.AddParam("uploadingText", "", Localizer.Text("Uploading"));
                 args.AddParam("uploadFailedText", "", Localizer.Text("Upload error"));
 
                 // Uploaded books get a delete button: ",id1,id2," for a contains() test in the stylesheet
-                args.AddParam("uploadedIds", "", "," + string.Join(",", Library.GetUploadedBookIds()) + ",");
+                args.AddParam("uploadedIds", "", "," + (uploadedIds ?? string.Empty) + ",");
                 args.AddParam("deleteBookText", "", Localizer.Text("Delete the book"));
                 args.AddParam("deleteQuestionText", "", Localizer.Text("Delete the book from the library?"));
                 args.AddParam("deleteText", "", Localizer.Text("Delete"));
@@ -217,6 +250,10 @@ namespace TinyOPDS.Server
             args.AddParam("readerNoTitle", "", Localizer.Text("Untitled"));
             args.AddParam("readerUnknownAuthor", "", Localizer.Text("Unknown Author"));
             args.AddParam("readerNoChapters", "", Localizer.Text("No chapters available"));
+        }
+        private sealed class Utf8StringWriter : StringWriter
+        {
+            public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
         }
     }
 }

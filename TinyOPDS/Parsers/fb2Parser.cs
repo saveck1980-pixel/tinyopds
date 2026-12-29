@@ -27,6 +27,15 @@ namespace TinyOPDS.Parsers
     public class FB2Parser : BookParser
     {
         private readonly XNamespace fb2Ns = "http://www.gribuser.ru/xml/fictionbook/2.0";
+        private static readonly Regex NumericEntityRegex = new Regex(@"&#(\d+);", RegexOptions.Compiled);
+        private static readonly Regex UnescapedAmpRegex = new Regex(@"&(?!(amp|lt|gt|quot|apos);)", RegexOptions.Compiled);
+        private static readonly Regex ParagraphTagRegex = new Regex(@"<[^>]+>", RegexOptions.Compiled);
+        private static readonly Regex WhitespaceRegex = new Regex(@"\s+", RegexOptions.Compiled);
+
+        // State kept between ReadDescriptionBlock and the streaming fallback annotation
+        private Encoding descriptionEncoding = Encoding.UTF8;
+        private Decoder descriptionDecoder;
+        private string trailingBodyText = string.Empty;
 
         public override Book Parse(Stream stream, string fileName)
         {
@@ -64,7 +73,7 @@ namespace TinyOPDS.Parsers
 
                 // Many FB2 files have no annotation in title-info: use an annotation inside
                 // the body or its first paragraph, so OPDS feeds still show a description
-                if (string.IsNullOrEmpty(book.Annotation) && stream.CanSeek)
+                if (string.IsNullOrEmpty(book.Annotation))
                 {
                     book.Annotation = ExtractFallbackAnnotation(stream, fileName);
                 }
@@ -129,58 +138,69 @@ namespace TinyOPDS.Parsers
         {
             try
             {
-                const int chunkSize = 1024 * 8;
+                const int chunkSize = 8192;
+                const string closingTag = "</description>";
                 var buffer = new byte[chunkSize];
-                var sb = new StringBuilder();
-                bool foundDescription = false;
+                var sb = new StringBuilder(chunkSize);
+                trailingBodyText = string.Empty;
+                descriptionDecoder = null;
 
-                // Reset stream position
                 if (stream.CanSeek)
                 {
                     stream.Position = 0;
                 }
 
-                // Detect encoding from first few bytes
-                Encoding encoding = Encoding.UTF8;
-                byte[] encodingBuffer = new byte[1024];
-                int encBytes = stream.Read(encodingBuffer, 0, Math.Min(1024, (int)stream.Length));
-                if (encBytes > 0)
+                // Read the first chunk to detect the encoding without requiring stream.Length/CanSeek
+                int firstBytes = stream.Read(buffer, 0, Math.Min(1024, buffer.Length));
+                if (firstBytes <= 0)
                 {
-                    string encodingTest = Encoding.UTF8.GetString(encodingBuffer, 0, encBytes);
-                    encoding = DetectEncoding(encodingTest);
+                    Log.WriteLine(LogLevel.Warning, "Empty stream in file: {0}", fileName);
+                    return null;
                 }
 
-                // Reset to beginning
-                stream.Position = 0;
+                descriptionEncoding = DetectEncoding(Encoding.UTF8.GetString(buffer, 0, firstBytes));
+                descriptionDecoder = descriptionEncoding.GetDecoder();
+                var charBuffer = new char[descriptionEncoding.GetMaxCharCount(buffer.Length)];
+                int decoded = descriptionDecoder.GetChars(buffer, 0, firstBytes, charBuffer, 0, false);
+                sb.Append(charBuffer, 0, decoded);
 
-                string content = string.Empty;
+                bool foundDescription = false;
+                string content = null;
+                int searchStart = 0;
 
-                // Read chunks with correct encoding
                 while (true)
                 {
-                    int bytesRead = stream.Read(buffer, 0, chunkSize);
-                    if (bytesRead == 0) break;
-
-                    string chunk = encoding.GetString(buffer, 0, bytesRead);
-                    sb.Append(chunk);
-
-                    // Check if we have complete description
-                    content = sb.ToString();
-                    int descEnd = content.IndexOf("</description>", StringComparison.OrdinalIgnoreCase);
-                    if (descEnd >= 0)
+                    string current = sb.ToString(searchStart, sb.Length - searchStart);
+                    int relIdx = current.IndexOf(closingTag, StringComparison.OrdinalIgnoreCase);
+                    if (relIdx >= 0)
                     {
                         foundDescription = true;
-                        // Extract only up to </description>
-                        content = content.Substring(0, descEnd + 14);
+                        int descEnd = searchStart + relIdx + closingTag.Length;
+                        content = sb.ToString(0, descEnd);
+                        if (sb.Length > descEnd)
+                            trailingBodyText = sb.ToString(descEnd, sb.Length - descEnd);
                         break;
                     }
 
-                    // Safety check - don't read more than 64KB for description
                     if (sb.Length > 1024 * 64)
                     {
                         Log.WriteLine(LogLevel.Warning, "Description block too large in file: {0}", fileName);
                         break;
                     }
+
+                    // Keep enough characters from the previous chunk to find a tag split across chunks
+                    searchStart = Math.Max(0, sb.Length - (closingTag.Length - 1));
+
+                    int bytesRead = stream.Read(buffer, 0, buffer.Length);
+                    if (bytesRead <= 0)
+                    {
+                        int flushed = descriptionDecoder.GetChars(buffer, 0, 0, charBuffer, 0, true);
+                        if (flushed > 0) sb.Append(charBuffer, 0, flushed);
+                        break;
+                    }
+
+                    decoded = descriptionDecoder.GetChars(buffer, 0, bytesRead, charBuffer, 0, false);
+                    sb.Append(charBuffer, 0, decoded);
                 }
 
                 if (!foundDescription)
@@ -209,18 +229,25 @@ namespace TinyOPDS.Parsers
                 xmlText = xmlText.Substring(1);
             }
 
-            // First decode HTML entities (like &#1041; -> Б)
+            // First decode numeric HTML entities (excluding XML-reserved '<', '>', '&')
             if (xmlText.Contains("&#"))
             {
-                xmlText = Regex.Replace(xmlText, @"&#(\d+);",
-                    match => ((char)int.Parse(match.Groups[1].Value)).ToString());
+                xmlText = NumericEntityRegex.Replace(xmlText, match =>
+                {
+                    if (int.TryParse(match.Groups[1].Value, out int code) &&
+                        code != 38 && code != 60 && code != 62 && code > 0 && code <= 0xFFFF)
+                    {
+                        return ((char)code).ToString();
+                    }
+                    return match.Value;
+                });
             }
 
             // Fix broken paragraph tags in annotations
             xmlText = FixBrokenParagraphs(xmlText);
 
             // Then escape unescaped ampersands (but not already escaped ones)
-            xmlText = Regex.Replace(xmlText, @"&(?!(amp|lt|gt|quot|apos);)", "&amp;");
+            xmlText = UnescapedAmpRegex.Replace(xmlText, "&amp;");
 
             return xmlText;
         }
@@ -282,17 +309,43 @@ namespace TinyOPDS.Parsers
         {
             try
             {
-                stream.Position = 0;
                 const int maxBytes = 256 * 1024;
-                int length = (int)Math.Min(maxBytes, stream.Length);
-                if (length <= 0) return string.Empty;
+                string text;
+                if (stream.CanSeek)
+                {
+                    stream.Position = 0;
+                    int length = (int)Math.Min(maxBytes, stream.Length);
+                    if (length <= 0) return string.Empty;
 
-                byte[] buffer = new byte[length];
-                int read = stream.Read(buffer, 0, length);
-                if (read <= 0) return string.Empty;
+                    byte[] buffer = new byte[length];
+                    int read = stream.Read(buffer, 0, length);
+                    if (read <= 0) return string.Empty;
 
-                Encoding encoding = DetectEncoding(Encoding.UTF8.GetString(buffer, 0, Math.Min(1024, read)));
-                string text = encoding.GetString(buffer, 0, read);
+                    Encoding encoding = DetectEncoding(Encoding.UTF8.GetString(buffer, 0, Math.Min(1024, read)));
+                    text = encoding.GetString(buffer, 0, read);
+                }
+                else
+                {
+                    // The description reader consumed the stream through its current chunk and kept
+                    // the decoded text after </description>, including the beginning of <body>.
+                    var sb = new StringBuilder();
+                    if (!string.IsNullOrEmpty(trailingBodyText)) sb.Append(trailingBodyText);
+
+                    Decoder decoder = descriptionDecoder ?? descriptionEncoding.GetDecoder();
+                    var bytes = new byte[32768];
+                    var chars = new char[descriptionEncoding.GetMaxCharCount(bytes.Length)];
+                    int total = 0;
+                    while (total < maxBytes)
+                    {
+                        int read = stream.Read(bytes, 0, Math.Min(bytes.Length, maxBytes - total));
+                        if (read <= 0) break;
+                        total += read;
+                        int decoded = decoder.GetChars(bytes, 0, read, chars, 0, false);
+                        sb.Append(chars, 0, decoded);
+                    }
+                    text = sb.ToString();
+                }
+
                 int bodyStart = text.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
                 if (bodyStart < 0) return string.Empty;
 
@@ -317,9 +370,9 @@ namespace TinyOPDS.Parsers
 
                 if (string.IsNullOrEmpty(candidate)) return string.Empty;
 
-                candidate = Regex.Replace(candidate, @"<[^>]+>", " ");
+                candidate = ParagraphTagRegex.Replace(candidate, " ");
                 candidate = WebUtility.HtmlDecode(candidate);
-                candidate = Regex.Replace(candidate, @"\s+", " ").Trim();
+                candidate = WhitespaceRegex.Replace(candidate, " ").Trim();
                 if (candidate.Length > 1000) candidate = candidate.Substring(0, 1000).TrimEnd() + "...";
                 return candidate;
             }

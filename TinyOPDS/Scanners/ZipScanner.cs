@@ -71,14 +71,14 @@ namespace TinyOPDS.Scanner
                         try
                         {
                             Book book = null;
-                            string ext = Path.GetExtension(entryFileName).ToLower();
+                            string ext = Path.GetExtension(entryFileName);
 
                             if (Library.Contains(ZipFileName.Substring(Library.LibraryPath.Length + 1) + "@" + entryFileName))
                             {
                                 SkippedFiles++;
                                 OnFileSkipped?.Invoke(this, new FileSkippedEventArgs(SkippedFiles));
                             }
-                            else if (ext.Contains(".epub"))
+                            else if (ext.Equals(".epub", StringComparison.OrdinalIgnoreCase))
                             {
                                 using (var entryStream = archive.OpenEntry(entry))
                                 using (var memStream = new MemoryStream())
@@ -94,14 +94,13 @@ namespace TinyOPDS.Scanner
                                     }
                                 }
                             }
-                            else if (ext.Contains(".fb2"))
+                            else if (ext.Equals(".fb2", StringComparison.OrdinalIgnoreCase))
                             {
+                                // Stream directly without copying the entire FB2 into a MemoryStream:
+                                // FB2Parser reads only the description block (and fallback annotation prefix)
                                 using (var entryStream = archive.OpenEntry(entry))
-                                using (var memStream = new MemoryStream())
                                 {
-                                    entryStream.CopyTo(memStream);
-                                    memStream.Position = 0;
-                                    book = new FB2Parser().Parse(memStream, ZipFileName + "@" + entryFileName);
+                                    book = new FB2Parser().Parse(entryStream, ZipFileName + "@" + entryFileName);
 
                                     // Ensure correct DocumentSize for archive entries
                                     if (book != null)
