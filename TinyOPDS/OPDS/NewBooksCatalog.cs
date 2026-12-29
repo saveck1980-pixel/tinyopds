@@ -179,11 +179,16 @@ namespace TinyOPDS.OPDS
                     plainText += Localizer.Text("Year of publication:") + " " + book.PublicationYear;
                 }
 
-                // Add series on new line
-                if (!string.IsNullOrEmpty(book.Sequence))
+                // Add all series of the book on separate lines
+                if (book.Sequences != null && book.Sequences.Count > 0)
                 {
-                    if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
-                    plainText += Localizer.Text("Series:") + " " + book.Sequence + " #" + book.NumberInSequence;
+                    foreach (var seq in book.Sequences)
+                    {
+                        if (string.IsNullOrEmpty(seq.Name)) continue;
+                        if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
+                        plainText += Localizer.Text("Series:") + " " + seq.Name;
+                        if (seq.NumberInSequence > 0) plainText += " #" + seq.NumberInSequence;
+                    }
                 }
 
                 entry.Add(

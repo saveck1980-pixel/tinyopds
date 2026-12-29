@@ -300,11 +300,16 @@ namespace TinyOPDS.OPDS
                     plainText += Localizer.Text("Year of publication:") + " " + book.PublicationYear;
                 }
 
-                // Add series on new line
-                if (!string.IsNullOrEmpty(book.Sequence))
+                // Add all series of the book on separate lines
+                if (book.Sequences != null && book.Sequences.Count > 0)
                 {
-                    if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
-                    plainText += Localizer.Text("Series:") + " " + book.Sequence + " #" + book.NumberInSequence;
+                    foreach (var seq in book.Sequences)
+                    {
+                        if (string.IsNullOrEmpty(seq.Name)) continue;
+                        if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
+                        plainText += Localizer.Text("Series:") + " " + seq.Name;
+                        if (seq.NumberInSequence > 0) plainText += " #" + seq.NumberInSequence;
+                    }
                 }
 
                 entry.Add(
@@ -340,14 +345,18 @@ namespace TinyOPDS.OPDS
                         new XAttribute("type", "application/fb2+zip")));
                 }
 
-                // Add navigation links for series if book has series and we're not in series view
-                if (!string.IsNullOrEmpty(book.Sequence))
+                // Navigation links for every series of the book
+                if (book.Sequences != null)
                 {
-                    entry.Add(new XElement("link",
-                        new XAttribute("href", "/sequence/" + Uri.EscapeDataString(book.Sequence)),
-                        new XAttribute("rel", "related"),
-                        new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
-                        new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), book.Sequence))));
+                    foreach (var seq in book.Sequences)
+                    {
+                        if (string.IsNullOrEmpty(seq.Name)) continue;
+                        entry.Add(new XElement("link",
+                            new XAttribute("href", "/sequence/" + Uri.EscapeDataString(seq.Name)),
+                            new XAttribute("rel", "related"),
+                            new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
+                            new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), seq.Name))));
+                    }
                 }
 
                 doc.Root.Add(entry);

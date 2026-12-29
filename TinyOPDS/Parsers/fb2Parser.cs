@@ -478,17 +478,30 @@ namespace TinyOPDS.Parsers
 
             // Sequences (series): all of them, a book can be in a series of the author and in a series
             // of the edition, or in variants of one series name
-            foreach (var sequence in titleInfo.Elements(fb2Ns + "sequence"))
-            {
-                var seqName = sequence.Attribute("name")?.Value?.Capitalize(true).NormalizeSequenceName();
-                if (string.IsNullOrEmpty(seqName)) continue;
-                if (book.Sequences.Any(s => s.Name.SequenceKey() == seqName.SequenceKey())) continue;
-
-                uint.TryParse(sequence.Attribute("number")?.Value?.Trim(), out uint num);
-                book.Sequences.Add(new BookSequenceInfo(seqName, num));
-            }
+            AddSequences(titleInfo, book);
 
             var coverpage = titleInfo.Element(fb2Ns + "coverpage");
+        }
+
+        /// <summary>
+        /// Read all FB2 sequences, including publisher sequences in publish-info and nested
+        /// sub-series. Duplicate names (e.g. the same sequence in title-info and publish-info)
+        /// are stored once.
+        /// </summary>
+        private void AddSequences(XElement container, Book book)
+        {
+            if (container == null) return;
+            foreach (var sequence in container.Elements(fb2Ns + "sequence"))
+            {
+                var seqName = sequence.Attribute("name")?.Value?.Capitalize(true).NormalizeSequenceName();
+                if (!string.IsNullOrEmpty(seqName) &&
+                    !book.Sequences.Any(s => s.Name.SequenceKey() == seqName.SequenceKey()))
+                {
+                    uint.TryParse(sequence.Attribute("number")?.Value?.Trim(), out uint num);
+                    book.Sequences.Add(new BookSequenceInfo(seqName, num));
+                }
+                AddSequences(sequence, book);
+            }
         }
 
         private void ParseDocumentInfo(XElement documentInfo, Book book, string fileName)
@@ -545,6 +558,9 @@ namespace TinyOPDS.Parsers
                     }
                 }
             }
+
+            // Publisher/ISBN series is stored as a second (publisher) series of the book
+            AddSequences(publishInfo, book);
 
             // Publisher and ISBN could be stored if Book class had these fields
             // For now, we just parse them for validation

@@ -279,31 +279,27 @@ namespace TinyOPDS.OPDS
                     plainText += Localizer.Text("Year of publication:") + " " + book.PublicationYear;
                 }
 
-                // Add series on new line
-                // FIXED: Display correct sequence number based on search context
+                // Add series on new line: all series links of the book (author/publisher series)
                 if (book.Sequences != null && book.Sequences.Count > 0)
                 {
-                    if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
-
-                    // If searching by sequence, show that specific sequence with correct number
+                    IEnumerable<BookSequenceInfo> sequencesToShow;
                     if (searchFor == SearchFor.Sequence)
                     {
-                        // Find the requested sequence in the book's sequence list
                         var requestedSequence = book.Sequences.FirstOrDefault(s => s.Name == searchPattern);
-                        if (requestedSequence != null)
-                        {
-                            plainText += Localizer.Text("Series:") + " " + requestedSequence.Name;
-                            if (requestedSequence.NumberInSequence > 0)
-                                plainText += " #" + requestedSequence.NumberInSequence;
-                        }
+                        sequencesToShow = requestedSequence != null
+                            ? new[] { requestedSequence }
+                            : Enumerable.Empty<BookSequenceInfo>();
                     }
                     else
                     {
-                        // For other searches, show the primary sequence (first in list)
-                        var primarySequence = book.Sequences.First();
-                        plainText += Localizer.Text("Series:") + " " + primarySequence.Name;
-                        if (primarySequence.NumberInSequence > 0)
-                            plainText += " #" + primarySequence.NumberInSequence;
+                        sequencesToShow = book.Sequences;
+                    }
+                    foreach (var seq in sequencesToShow)
+                    {
+                        if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
+                        plainText += Localizer.Text("Series:") + " " + seq.Name;
+                        if (seq.NumberInSequence > 0)
+                            plainText += " #" + seq.NumberInSequence;
                     }
                 }
 
@@ -352,15 +348,19 @@ namespace TinyOPDS.OPDS
                                     new XAttribute("title", string.Format(Localizer.Text("All books by author {0}"), author))));
                 }
 
-                // FIXED: Use the new Sequences list for navigation link
-                if (searchFor != SearchFor.Sequence && book.Sequences != null && book.Sequences.Count > 0)
+                // Navigation links for every series of the book
+                if (book.Sequences != null)
                 {
-                    var primarySequence = book.Sequences.First();
-                    entry.Add(new XElement("link",
-                                 new XAttribute("href", "/sequence/" + Uri.EscapeDataString(primarySequence.Name)),
-                                 new XAttribute("rel", "related"),
-                                 new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
-                                 new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), primarySequence.Name))));
+                    foreach (var sequence in book.Sequences)
+                    {
+                        if (string.IsNullOrEmpty(sequence.Name)) continue;
+                        if (searchFor == SearchFor.Sequence && sequence.Name == searchPattern) continue;
+                        entry.Add(new XElement("link",
+                                     new XAttribute("href", "/sequence/" + Uri.EscapeDataString(sequence.Name)),
+                                     new XAttribute("rel", "related"),
+                                     new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
+                                     new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), sequence.Name))));
+                    }
                 }
 
                 doc.Root.Add(entry);
@@ -476,16 +476,18 @@ namespace TinyOPDS.OPDS
                     plainText += Localizer.Text("Year of publication:") + " " + book.PublicationYear;
                 }
 
-                // Add series info - show the correct number for this specific sequence
+                // Show all series of the book, starting with the series being browsed
                 if (book.Sequences != null && book.Sequences.Count > 0)
                 {
-                    var requestedSequence = book.Sequences.FirstOrDefault(s => s.Name == sequence);
-                    if (requestedSequence != null)
+                    var orderedSequences = book.Sequences
+                        .OrderByDescending(s => s.Name == sequence)
+                        .ToList();
+                    foreach (var seq in orderedSequences)
                     {
                         if (!string.IsNullOrEmpty(plainText)) plainText += "\n";
-                        plainText += Localizer.Text("Series:") + " " + requestedSequence.Name;
-                        if (requestedSequence.NumberInSequence > 0)
-                            plainText += " #" + requestedSequence.NumberInSequence;
+                        plainText += Localizer.Text("Series:") + " " + seq.Name;
+                        if (seq.NumberInSequence > 0)
+                            plainText += " #" + seq.NumberInSequence;
                     }
                 }
 
@@ -537,12 +539,18 @@ namespace TinyOPDS.OPDS
                         new XAttribute("title", string.Format(Localizer.Text("All books by author {0}"), bookAuthor))));
                 }
 
-                // Add link to view ALL books in this series (without author filter)
-                entry.Add(new XElement("link",
-                    new XAttribute("href", "/sequence/" + Uri.EscapeDataString(sequence)),
-                    new XAttribute("rel", "related"),
-                    new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
-                    new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), sequence))));
+                // Links to view all books in each series of the book (without author filter)
+                var relatedSequences = book.Sequences != null && book.Sequences.Count > 0
+                    ? book.Sequences.Select(s => s.Name).ToList()
+                    : new List<string> { sequence };
+                foreach (var seqName in relatedSequences.Distinct())
+                {
+                    entry.Add(new XElement("link",
+                        new XAttribute("href", "/sequence/" + Uri.EscapeDataString(seqName)),
+                        new XAttribute("rel", "related"),
+                        new XAttribute("type", "application/atom+xml;profile=opds-catalog"),
+                        new XAttribute("title", string.Format(Localizer.Text("All books by series {0}"), seqName))));
+                }
 
                 doc.Root.Add(entry);
             }

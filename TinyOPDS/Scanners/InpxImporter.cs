@@ -283,7 +283,7 @@ namespace TinyOPDS.Data
         {
             // Version prefix: bumped when the importer's interpretation of .inp data changes,
             // so an existing database is re-imported once after an upgrade
-            return string.Format(CultureInfo.InvariantCulture, "utf8-v2:{0}:{1}:{2}",
+            return string.Format(CultureInfo.InvariantCulture, "utf8-v3:{0}:{1}:{2}",
                 entry.Length, entry.CompressedLength, entry.LastWriteTime.UtcTicks);
         }
 
@@ -543,13 +543,29 @@ namespace TinyOPDS.Data
                             row.Genres.Add(tag);
                     }
 
-                    string[] seriesNames = SplitValues(fieldMap.Get(parts, fieldMap.Series)).ToArray();
-                    if (seriesNames.Length > 0)
+                    // A colon in the SERIES field is part of the series name (Flibusta often uses
+                    // a hierarchical name like "Коты-Воители: Воители"). Multiple series links in
+                    // FLibrary INPX are separate rows for the same physical file; only split when
+                    // SERNO also contains a colon-separated list (legacy multi-series encoding).
+                    string seriesField = fieldMap.Get(parts, fieldMap.Series).Trim();
+                    string seriesNoField = fieldMap.Get(parts, fieldMap.SeriesNo).Trim();
+                    if (seriesField.Length > 0)
                     {
-                        string[] seriesNumbers = SplitValues(fieldMap.Get(parts, fieldMap.SeriesNo)).ToArray();
+                        string[] seriesNames;
+                        string[] seriesNumbers;
+                        if (seriesNoField.IndexOf(':') >= 0)
+                        {
+                            seriesNames = seriesField.Split(':');
+                            seriesNumbers = seriesNoField.Split(':');
+                        }
+                        else
+                        {
+                            seriesNames = new[] { seriesField };
+                            seriesNumbers = new[] { seriesNoField };
+                        }
                         for (int si = 0; si < seriesNames.Length; si++)
                         {
-                            string seriesName = seriesNames[si].NormalizeSequenceName();
+                            string seriesName = seriesNames[si].Trim().NormalizeSequenceName();
                             if (seriesName.Length == 0) continue;
                             uint number = 0;
                             if (si < seriesNumbers.Length)
