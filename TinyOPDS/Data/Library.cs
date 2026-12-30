@@ -1929,7 +1929,9 @@ namespace TinyOPDS.Data
         /// </summary>
         private static bool AnnotationPrefetchEnabled()
         {
-            return Environment.GetEnvironmentVariable("TINYOPDS_ANNOTATION_PREFETCH") != "0";
+            // Off by default: background 7z extraction competes with interactive requests
+            // and increases memory use. Set TINYOPDS_ANNOTATION_PREFETCH=1 to opt in.
+            return Environment.GetEnvironmentVariable("TINYOPDS_ANNOTATION_PREFETCH") == "1";
         }
 
         public static void PrefetchAnnotations(IEnumerable<Book> books)

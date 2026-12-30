@@ -32,23 +32,22 @@ namespace TinyOPDS.OPDS
         {
             // Get OPDS structure settings
             var opdsSettings = GetOPDSStructureSettings();
-
-            // If author-details is not enabled, skip intermediate page
-            if (!opdsSettings.ContainsKey("author-details") || !opdsSettings["author-details"])
-            {
-                return GetDirectAuthorRoute(author, opdsSettings);
-            }
+            bool detailsEnabled = opdsSettings.ContainsKey("author-details") && opdsSettings["author-details"];
+            bool seriesEnabled = opdsSettings.ContainsKey("author-series") && opdsSettings["author-series"];
 
             // Analyze author's books structure - database now contains canonical names
             var (booksWithSeries, booksWithoutSeries) = Library.GetAuthorSeriesStructure(author);
 
-            // If author has both series and non-series books, show intermediate page
-            if (booksWithSeries > 0 && booksWithoutSeries > 0)
+            // Authors with series always show the series view (or the author page with
+            // "Books by series") even when all their books belong to series
+            if (booksWithSeries > 0 && seriesEnabled)
             {
-                return "/author-details/" + Uri.EscapeDataString(author);
+                if (detailsEnabled)
+                    return "/author-details/" + Uri.EscapeDataString(author);
+                return "/author-series/" + Uri.EscapeDataString(author);
             }
 
-            // If author has only one type of books, go directly to appropriate view
+            // Authors without series (or with author-series disabled) go directly to their books
             return GetDirectAuthorRoute(author, opdsSettings);
         }
 
