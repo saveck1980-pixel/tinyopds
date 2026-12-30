@@ -59,28 +59,29 @@ namespace TinyOPDS.OPDS
                     Links.opensearch, Links.search, Links.start)
                 );
 
-            // Get author's books to calculate statistics - database now contains canonical names
-            List<Book> books = Library.GetBooksByAuthor(author);
+            // Counts only: do not load all author books and relations just for the navigation page
+            var (withSeriesCount, withoutSeriesCount) = Library.GetAuthorSeriesStructure(author);
+            int booksCount = withSeriesCount + withoutSeriesCount;
 
-            Log.WriteLine(LogLevel.Info, "Found {0} books for author '{1}'", books.Count, author);
+            Log.WriteLine(LogLevel.Info, "Found {0} books for author '{1}'", booksCount, author);
 
-            if (books.Count == 0)
+            if (booksCount == 0)
             {
                 Log.WriteLine(LogLevel.Warning, "No books found for author '{0}'", author);
                 // Return empty catalog but with proper structure
                 return doc;
             }
 
-            // Group books by series to count series books and non-series books
-            var booksWithSeries = books.Where(b => !string.IsNullOrEmpty(b.Sequence)).ToList();
-            var booksWithoutSeries = books.Where(b => string.IsNullOrEmpty(b.Sequence)).ToList();
-            var seriesCount = booksWithSeries.SelectMany(b => b.Sequences).Select(s => s.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().Count();
+            var seriesGroups = withSeriesCount > 0
+                ? Library.GetAuthorSeriesWithCount(author)
+                : new List<(string Name, int BookCount)>();
+            int seriesCount = seriesGroups.Count;
 
             Log.WriteLine(LogLevel.Info, "Author '{0}': {1} books with series ({2} series), {3} books without series",
-                author, booksWithSeries.Count, seriesCount, booksWithoutSeries.Count);
+                author, withSeriesCount, seriesCount, withoutSeriesCount);
 
             // Add "Books by series" entry only if author has books with series
-            if (booksWithSeries.Count > 0)
+            if (withSeriesCount > 0)
             {
                 // Build content text with proper pluralization for two numbers
                 string booksInSeriesContent;
@@ -89,14 +90,14 @@ namespace TinyOPDS.OPDS
                     // For Slavic languages - use pluralizer with special preposition handling
                     booksInSeriesContent = StringUtils.ApplyPluralForm(0, Localizer.Language,
                         string.Format(Localizer.Text("{0} books in {1} series"),
-                            booksWithSeries.Count, seriesCount));
+                            withSeriesCount, seriesCount));
                 }
                 else
                 {
                     // For non-Slavic languages - choose correct key based on series count
                     string locKey = seriesCount == 1 ? "{0} books in 1 series" : "{0} books in {1} series";
                     booksInSeriesContent = string.Format(Localizer.Text(locKey),
-                        booksWithSeries.Count, seriesCount);
+                        withSeriesCount, seriesCount);
                 }
 
                 doc.Root.Add(
@@ -113,7 +114,7 @@ namespace TinyOPDS.OPDS
             }
 
             // Add "Books without series" entry
-            if (booksWithoutSeries.Count > 0)
+            if (withoutSeriesCount > 0)
             {
                 doc.Root.Add(
                     new XElement("entry",
@@ -121,9 +122,9 @@ namespace TinyOPDS.OPDS
                         new XElement("id", "tag:author-details:no-series:" + author),
                         new XElement("title", Localizer.Text("Books without series")),
                         new XElement("content",
-                            StringUtils.ApplyPluralForm(booksWithoutSeries.Count, Localizer.Language,
+                            StringUtils.ApplyPluralForm(withoutSeriesCount, Localizer.Language,
                                 string.Format(Localizer.Text("{0} books without series"),
-                                    booksWithoutSeries.Count)),
+                                    withoutSeriesCount)),
                             new XAttribute("type", "text")),
                         new XElement("link",
                             new XAttribute("href", "/author-no-series/" + Uri.EscapeDataString(author)),
@@ -139,9 +140,9 @@ namespace TinyOPDS.OPDS
                     new XElement("id", "tag:author-details:alphabetic:" + author),
                     new XElement("title", Localizer.Text("Books alphabetically")),
                     new XElement("content",
-                        StringUtils.ApplyPluralForm(books.Count, Localizer.Language,
+                        StringUtils.ApplyPluralForm(booksCount, Localizer.Language,
                             string.Format(Localizer.Text("{0} books (alphabetically)"),
-                                books.Count)),
+                                booksCount)),
                         new XAttribute("type", "text")),
                     new XElement("link",
                         new XAttribute("href", "/author-alphabetic/" + Uri.EscapeDataString(author)),
@@ -156,9 +157,9 @@ namespace TinyOPDS.OPDS
                     new XElement("id", "tag:author-details:by-date:" + author),
                     new XElement("title", Localizer.Text("Books by creation date")),
                     new XElement("content",
-                        StringUtils.ApplyPluralForm(books.Count, Localizer.Language,
+                        StringUtils.ApplyPluralForm(booksCount, Localizer.Language,
                             string.Format(Localizer.Text("{0} books (by creation date)"),
-                                books.Count)),
+                                booksCount)),
                         new XAttribute("type", "text")),
                     new XElement("link",
                         new XAttribute("href", "/author-by-date/" + Uri.EscapeDataString(author)),

@@ -21,6 +21,8 @@ This fork of TinyOPDS adds support for large Flibusta/Librusec collections and a
 
 - **Safe INPX reimports and cleanup** — when an `.inp` file changes (or the importer format evolves), cached annotations, `AddedDate` and download history of unchanged books are preserved across the reimport. A fresh INPX import does not mark the whole collection as new books; only books added by later imports get the current date. Unused authors, series and translators are removed and the FTS index is rebuilt, keeping the database compact. Orphan cleanup also runs when the catalog is already up to date.
 
+- **OPDS performance** — series and author catalogs paginate and sort in SQL (relations are loaded only for the visible page), author → series counts are grouped in SQL, `author-sequence` has pagination, and the OPDS search page size is respected instead of loading 1000 entries. Annotation extraction is deduplicated across concurrent requests and the next page is prefetched in the background (set `TINYOPDS_ANNOTATION_PREFETCH=0` to disable prefetch).
+
 Example INPX layout:
 
 ```
@@ -161,6 +163,8 @@ TinyOPDS - це простий та легкий OPDS сервер, написа
 
 - **Безпечний переімпорт INPX і очищення** — коли `.inp` змінюється (або змінюється формат імпорту), кешовані анотації, `AddedDate` та історія завантажень незмінених книг зберігаються під час переімпорту. Перший імпорт INPX не позначає всю колекцію як новинки; поточна дата ставиться лише книгам, доданим пізнішими імпортами. Невикористані автори, серії та перекладачі видаляються, а FTS-індекс перебудовується. Очищення сиріт також виконується, коли каталог уже актуальний.
 
+- **Швидкість OPDS** — каталоги серій і авторів сортуються та пагінуються в SQL (зв’язки завантажуються лише для видимої сторінки), підрахунок серій автора згрупований у SQL, `author-sequence` має пагінацію, а сторінка пошуку OPDS використовує налаштований розмір замість 1000 записів. Вилучення анотацій дедуплікується між одночасними запитами, а наступна сторінка завантажується у фоні (`TINYOPDS_ANNOTATION_PREFETCH=0` вимикає попереднє завантаження).
+
 Приклад розташування INPX:
 
 ```
@@ -300,6 +304,8 @@ TinyOPDS - это простой OPDS сервер, написанный на C#
 - **Исправления OPDS и читалки** — записи книг содержат `<summary>` вместе с `<content>` с откатом на аннотацию из тела FB2, если нет `<annotation>`; имена файлов обложек EPUB нормализуются, дубликаты записей обложки в ZIP обрабатываются; отсутствующие значки категорий заменяются существующими; веб-читалка определяет формат по содержимому (MIME sniffing); конвертация EPUB/MOBI улучшена; в разделе автор → серии книги FB2 показываются для всех OPDS-клиентов (с предложением конвертации в EPUB, если FB2 не заявлен), а названия серий с `/` или `+` открываются корректно; книга может относиться к нескольким сериям (авторские и издательские последовательности из FB2 и несколько строк серий в INPX), все её серии показываются в записях OPDS, а двоеточия в названиях серий (например, `Коты-Воители: Воители`) сохраняются.
 
 - **Безопасный переимпорт INPX и очистка** — при изменении `.inp` (или формата импорта) кешированные аннотации, `AddedDate` и история скачиваний неизменённых книг сохраняются при переимпорте. Первичный импорт INPX не помечает всю коллекцию как новинки; текущая дата ставится только книгам, добавленным последующими импортами. Неиспользуемые авторы, серии и переводчики удаляются, а FTS-индекс перестраивается. Очистка сирот также выполняется, когда каталог уже актуален.
+
+- **Скорость OPDS** — каталоги серий и авторов сортируются и пагинируются в SQL (связи загружаются только для видимой страницы), подсчёт серий автора группируется в SQL, у `author-sequence` есть пагинация, а поиск OPDS использует настроенный размер страницы вместо 1000 записей. Извлечение аннотаций дедуплицируется между одновременными запросами, а следующая страница подгружается в фоне (`TINYOPDS_ANNOTATION_PREFETCH=0` отключает предзагрузку).
 
 Пример расположения INPX:
 

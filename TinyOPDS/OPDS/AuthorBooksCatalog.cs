@@ -63,33 +63,26 @@ namespace TinyOPDS.OPDS
                     Links.opensearch, Links.search, Links.start)
                 );
 
-            // Get author's books with series - database now contains canonical names
-            List<Book> books = Library.GetBooksByAuthor(author);
-            Log.WriteLine(LogLevel.Info, "Found {0} total books for author '{1}'", books.Count, author);
-
-            // A book in several series is counted in each of them
-            var seriesGroups = books
-                .SelectMany(b => b.Sequences.Where(s => !string.IsNullOrEmpty(s.Name)).Select(s => new { Book = b, s.Name }))
-                .GroupBy(x => x.Name, x => x.Book)
-                .OrderBy(g => g.Key, new OPDSComparer(Properties.Settings.Default.SortOrder > 0));
-
-            Log.WriteLine(LogLevel.Info, "Found {0} series for author '{1}'", seriesGroups.Count(), author);
+            // Grouped in SQL: no need to load all author's books and relations
+            var seriesGroups = Library.GetAuthorSeriesWithCount(author)
+                .OrderBy(g => g.Name, new OPDSComparer(Properties.Settings.Default.SortOrder > 0))
+                .ToList();
+            Log.WriteLine(LogLevel.Info, "Found {0} series for author '{1}'", seriesGroups.Count, author);
 
             foreach (var seriesGroup in seriesGroups)
             {
-                var seriesBooks = seriesGroup.ToList();
                 doc.Root.Add(
                     new XElement("entry",
                         new XElement("updated", DateTime.UtcNow.ToUniversalTime()),
-                        new XElement("id", "tag:author-series:" + author + ":" + seriesGroup.Key),
-                        new XElement("title", seriesGroup.Key),
+                        new XElement("id", "tag:author-series:" + author + ":" + seriesGroup.Name),
+                        new XElement("title", seriesGroup.Name),
                         new XElement("content",
-                            StringUtils.ApplyPluralForm(seriesBooks.Count, Localizer.Language,
-                                string.Format(Localizer.Text("{0} books in series"), seriesBooks.Count)),
+                            StringUtils.ApplyPluralForm(seriesGroup.BookCount, Localizer.Language,
+                                string.Format(Localizer.Text("{0} books in series"), seriesGroup.BookCount)),
                             new XAttribute("type", "text")),
                         new XElement("link",
                             // FIX: Include author in URL to maintain filter context
-                            new XAttribute("href", "/author-sequence/" + Uri.EscapeDataString(author) + "/" + Uri.EscapeDataString(seriesGroup.Key)),
+                            new XAttribute("href", "/author-sequence/" + Uri.EscapeDataString(author) + "/" + Uri.EscapeDataString(seriesGroup.Name)),
                             new XAttribute("type", "application/atom+xml;profile=opds-catalog"))
                     )
                 );
@@ -156,46 +149,20 @@ namespace TinyOPDS.OPDS
                     Links.opensearch, Links.search, Links.start)
                 );
 
-            // Get and filter books based on view type - database now contains canonical names
-            List<Book> books = Library.GetBooksByAuthor(author);
-            Log.WriteLine(LogLevel.Info, "Found {0} total books for author '{1}' view '{2}'", books.Count, author, viewType);
+            AuthorBookSortOrder sortOrder = viewType == ViewType.NoSeries
+                ? AuthorBookSortOrder.NoSeries
+                : (viewType == ViewType.ByDate ? AuthorBookSortOrder.ByDate : AuthorBookSortOrder.Alphabetic);
 
-            switch (viewType)
-            {
-                case ViewType.NoSeries:
-                    books = books.Where(b => string.IsNullOrEmpty(b.Sequence)).ToList();
-                    break;
-                case ViewType.Alphabetic:
-                    // Keep all books, will sort alphabetically
-                    break;
-                case ViewType.ByDate:
-                    // Keep all books, will sort by date
-                    break;
-            }
-
-            Log.WriteLine(LogLevel.Info, "After filtering: {0} books for author '{1}' view '{2}'", books.Count, author, viewType);
-
-            // Sort books based on view type
-            switch (viewType)
-            {
-                case ViewType.NoSeries:
-                case ViewType.Alphabetic:
-                    books = books.OrderBy(b => b.Title, new OPDSComparer(Properties.Settings.Default.SortOrder > 0)).ToList();
-                    break;
-                case ViewType.ByDate:
-                    books = books.OrderByDescending(b => b.PublicationYear).ThenBy(b => b.Title).ToList();
-                    break;
-            }
-
-            // Pagination
             int startIndex = pageNumber * threshold;
-            int endIndex = startIndex + Math.Min(threshold, books.Count - startIndex);
+            int totalCount;
+            List<Book> books = Library.GetBooksByAuthorPage(author, sortOrder, startIndex, threshold, out totalCount);
+            int endIndex = startIndex + books.Count;
 
             Log.WriteLine(LogLevel.Info, "Pagination for author '{0}': page {1}, showing books {2}-{3} of {4}",
-                author, pageNumber, startIndex, endIndex - 1, books.Count);
+                author, pageNumber, startIndex, Math.Max(startIndex, endIndex - 1), totalCount);
 
             // Add next page link if needed
-            if ((pageNumber + 1) * threshold < books.Count)
+            if ((pageNumber + 1) * threshold < totalCount)
             {
                 string nextPageUrl = "";
                 switch (viewType)
@@ -244,13 +211,15 @@ namespace TinyOPDS.OPDS
 
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
 
-            if (startIndex < books.Count && endIndex > startIndex)
-                Library.LoadAnnotations(books.Skip(startIndex).Take(endIndex - startIndex));
+            Library.LoadAnnotations(books);
+
+            // Prefetch annotations for the next page in background
+            if ((pageNumber + 1) * threshold < totalCount)
+                Library.PrefetchAuthorAnnotations(author, sortOrder, (pageNumber + 1) * threshold, threshold);
 
             // Add book entries
-            for (int i = startIndex; i < endIndex; i++)
+            foreach (Book book in books)
             {
-                Book book = books.ElementAt(i);
 
                 XElement entry = new XElement("entry",
                     new XElement("updated", DateTime.UtcNow.ToUniversalTime()),
@@ -363,7 +332,7 @@ namespace TinyOPDS.OPDS
             }
 
             Log.WriteLine(LogLevel.Info, "Generated {0} book entries for author '{1}' view '{2}' page {3}",
-                endIndex - startIndex, author, viewType, pageNumber);
+                books.Count, author, viewType, pageNumber);
 
             return doc;
         }

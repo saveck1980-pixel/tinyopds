@@ -144,10 +144,14 @@ namespace TinyOPDS.OPDS
             // Get books
             string catalogType = string.Empty;
             List<Book> books = new List<Book>();
+            bool sequencePrePaginated = false;
+            int totalBooks = 0;
             switch (searchFor)
             {
                 case SearchFor.Sequence:
-                    books = Library.GetBooksBySequence(searchPattern);
+                    // Sequence page is ordered/limited in SQL; relations are loaded only for this page
+                    sequencePrePaginated = true;
+                    books = Library.GetBooksBySequencePage(searchPattern, pageNumber * threshold, threshold, true, out totalBooks);
                     catalogType = "/sequence/" + Uri.EscapeDataString(searchPattern);
                     break;
                 case SearchFor.Genre:
@@ -164,9 +168,8 @@ namespace TinyOPDS.OPDS
             // Sort books based on search type
             if (searchFor == SearchFor.Sequence)
             {
-                // For sequences, sort by sequence number
-                // FIXED: Now uses correct sequence number from first element
-                books = books.OrderBy(b => b.NumberInSequence).ToList();
+                if (!sequencePrePaginated)
+                    books = books.OrderBy(b => b.NumberInSequence).ToList();
             }
             else if (searchFor == SearchFor.Title && isOpenSearch)
             {
@@ -194,18 +197,35 @@ namespace TinyOPDS.OPDS
                 books = books.OrderBy(b => b.Title, new OPDSComparer(Properties.Settings.Default.SortOrder > 0)).ToList();
             }
 
-            int startIndex = pageNumber * threshold;
-            int endIndex = startIndex + ((books.Count / threshold == 0) ? books.Count : Math.Min(threshold, books.Count - startIndex));
+            int startIndex;
+            int endIndex;
+            if (sequencePrePaginated)
+            {
+                startIndex = 0;
+                endIndex = books.Count;
+            }
+            else
+            {
+                startIndex = pageNumber * threshold;
+                endIndex = startIndex + ((books.Count / threshold == 0) ? books.Count : Math.Min(threshold, books.Count - startIndex));
+                totalBooks = books.Count;
+            }
 
-            if (searchFor == SearchFor.Genre && startIndex < books.Count)
+            if ((searchFor == SearchFor.Genre || searchFor == SearchFor.Title) && startIndex < books.Count)
                 Library.LoadBooksRelations(books.GetRange(startIndex, Math.Min(endIndex, books.Count) - startIndex));
 
-            if (startIndex < books.Count && endIndex > startIndex)
+            if (sequencePrePaginated)
+            {
+                Library.LoadAnnotations(books);
+            }
+            else if (startIndex < books.Count && endIndex > startIndex)
+            {
                 Library.LoadAnnotations(books.GetRange(startIndex, Math.Min(endIndex, books.Count) - startIndex));
+            }
 
             if (searchFor == SearchFor.Title)
             {
-                if ((pageNumber + 1) * threshold < books.Count)
+                if ((pageNumber + 1) * threshold < totalBooks)
                 {
                     catalogType = string.Format("/search?searchType=books&searchTerm={0}&pageNumber={1}", Uri.EscapeDataString(searchPattern), pageNumber + 1);
                     doc.Root.Add(new XElement("link",
@@ -214,7 +234,7 @@ namespace TinyOPDS.OPDS
                                     new XAttribute("type", "application/atom+xml;profile=opds-catalog")));
                 }
             }
-            else if ((pageNumber + 1) * threshold < books.Count)
+            else if ((pageNumber + 1) * threshold < totalBooks)
             {
                 catalogType += "/" + (pageNumber + 1);
                 doc.Root.Add(new XElement("link",
@@ -365,6 +385,20 @@ namespace TinyOPDS.OPDS
 
                 doc.Root.Add(entry);
             }
+
+            // Warm annotations for the next page while the user reads the current one
+            int nextOffset = (pageNumber + 1) * threshold;
+            if (nextOffset < totalBooks)
+            {
+                if (sequencePrePaginated)
+                {
+                    Library.PrefetchSequenceAnnotations(searchPattern, nextOffset, threshold);
+                }
+                else if (searchFor == SearchFor.Genre || searchFor == SearchFor.Title)
+                {
+                    Library.PrefetchAnnotations(books.Skip(nextOffset).Take(threshold));
+                }
+            }
             return doc;
         }
 
@@ -380,13 +414,26 @@ namespace TinyOPDS.OPDS
         /// <returns>OPDS catalog document</returns>
         public XDocument GetCatalogByAuthorAndSequence(string author, string sequence, bool acceptFB2, int threshold = 100)
         {
-            // Decode parameters
+            // Decode parameters; optional raw "/N" suffix is the page number
             if (!string.IsNullOrEmpty(author))
                 author = Utils.UrlDecode(author);
+            int pageNumber = 0;
             if (!string.IsNullOrEmpty(sequence))
+            {
+                int pageSlash = sequence.LastIndexOf('/');
+                if (pageSlash > 0)
+                {
+                    int parsedPage;
+                    if (int.TryParse(sequence.Substring(pageSlash + 1), out parsedPage) && parsedPage >= 0)
+                    {
+                        pageNumber = parsedPage;
+                        sequence = sequence.Substring(0, pageSlash);
+                    }
+                }
                 sequence = Utils.UrlDecode(sequence);
+            }
 
-            Log.WriteLine(LogLevel.Info, "GetCatalogByAuthorAndSequence: author='{0}', sequence='{1}'", author, sequence);
+            Log.WriteLine(LogLevel.Info, "GetCatalogByAuthorAndSequence: author='{0}', sequence='{1}', page={2}", author, sequence, pageNumber);
 
             // Create feed document with proper title showing both author and sequence
             XDocument doc = new XDocument(
@@ -401,31 +448,34 @@ namespace TinyOPDS.OPDS
                     Links.opensearch, Links.search, Links.start)
             );
 
-            // Get all books in the sequence
-            List<Book> books = Library.GetBooksBySequence(sequence);
+            int totalCount;
+            List<Book> books = Library.GetBooksByAuthorAndSequencePage(author, sequence, pageNumber * threshold, threshold, out totalCount);
 
-            // Filter by author (case-insensitive comparison)
-            books = books.Where(b => b.Authors != null &&
-                                    b.Authors.Any(a => a.Equals(author, StringComparison.OrdinalIgnoreCase)))
-                         .ToList();
+            Log.WriteLine(LogLevel.Info, "Found {0} of {1} books for author '{2}' in sequence '{3}'",
+                books.Count, totalCount, author, sequence);
 
-            // Sort books by sequence number (using the new Sequences structure)
-            books = books.OrderBy(b =>
+            string pageBaseUrl = "/author-sequence/" + Uri.EscapeDataString(author) + "/" + Uri.EscapeDataString(sequence);
+            if ((pageNumber + 1) * threshold < totalCount)
             {
-                // Find the sequence number for this specific sequence
-                var seq = b.Sequences?.FirstOrDefault(s => s.Name == sequence);
-                return seq?.NumberInSequence ?? 0;
-            })
-                .ThenBy(b => b.Title)
-                .ToList();
-
-            Log.WriteLine(LogLevel.Info, "Found {0} books for author '{1}' in sequence '{2}'",
-                books.Count, author, sequence);
+                doc.Root.Add(new XElement("link",
+                    new XAttribute("href", pageBaseUrl + "/" + (pageNumber + 1)),
+                    new XAttribute("rel", "next"),
+                    new XAttribute("type", "application/atom+xml;profile=opds-catalog")));
+            }
+            if (pageNumber > 0)
+            {
+                doc.Root.Add(new XElement("link",
+                    new XAttribute("href", pageBaseUrl + "/" + (pageNumber - 1)),
+                    new XAttribute("rel", "previous"),
+                    new XAttribute("type", "application/atom+xml;profile=opds-catalog")));
+            }
 
             // Prepare for entry creation
             bool useCyrillic = Properties.Settings.Default.SortOrder > 0;
 
             Library.LoadAnnotations(books);
+            if ((pageNumber + 1) * threshold < totalCount)
+                Library.PrefetchAuthorSequenceAnnotations(author, sequence, (pageNumber + 1) * threshold, threshold);
 
             // Add book entries
             foreach (Book book in books)

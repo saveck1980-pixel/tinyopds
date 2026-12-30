@@ -1888,6 +1888,19 @@ namespace TinyOPDS.Data
             return bookRepository.GetBooksByAuthor(author);
         }
 
+        public static List<Book> GetBooksByAuthorPage(string author, AuthorBookSortOrder sortOrder, int offset, int limit, out int totalCount)
+        {
+            totalCount = 0;
+            if (bookRepository == null) return new List<Book>();
+            return bookRepository.GetBooksByAuthorPage(author, sortOrder, offset, limit, out totalCount);
+        }
+
+        public static List<(string Name, int BookCount)> GetAuthorSeriesWithCount(string author)
+        {
+            if (bookRepository == null) return new List<(string Name, int BookCount)>();
+            return bookRepository.GetAuthorSeriesWithCount(author);
+        }
+
         /// <summary>
         /// Return list of books by selected sequence
         /// </summary>
@@ -1895,6 +1908,85 @@ namespace TinyOPDS.Data
         {
             if (bookRepository == null) return new List<Book>();
             return bookRepository.GetBooksBySequence(sequence);
+        }
+
+        public static List<Book> GetBooksBySequencePage(string sequence, int offset, int limit, bool loadRelations, out int totalCount)
+        {
+            totalCount = 0;
+            if (bookRepository == null) return new List<Book>();
+            return bookRepository.GetBooksBySequencePage(sequence, offset, limit, loadRelations, out totalCount);
+        }
+
+        public static List<Book> GetBooksByAuthorAndSequencePage(string author, string sequence, int offset, int limit, out int totalCount)
+        {
+            totalCount = 0;
+            if (bookRepository == null) return new List<Book>();
+            return bookRepository.GetBooksByAuthorAndSequencePage(author, sequence, offset, limit, out totalCount);
+        }
+
+        /// <summary>
+        /// Warm annotations for books that will probably be requested next, without blocking the response
+        /// </summary>
+        private static bool AnnotationPrefetchEnabled()
+        {
+            return Environment.GetEnvironmentVariable("TINYOPDS_ANNOTATION_PREFETCH") != "0";
+        }
+
+        public static void PrefetchAnnotations(IEnumerable<Book> books)
+        {
+            if (bookRepository == null || books == null || !AnnotationPrefetchEnabled()) return;
+            var pending = books.Where(b => b != null && !b.AnnotationResolved && string.IsNullOrEmpty(b.Annotation)).ToList();
+            if (pending.Count == 0) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { bookRepository.LoadAnnotations(pending); }
+                catch (Exception ex) { Log.WriteLine(LogLevel.Warning, "Annotation prefetch failed: {0}", ex.Message); }
+            });
+        }
+
+        public static void PrefetchSequenceAnnotations(string sequence, int offset, int limit)
+        {
+            if (bookRepository == null || !AnnotationPrefetchEnabled()) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    int total;
+                    var books = bookRepository.GetBooksBySequencePage(sequence, offset, limit, false, out total);
+                    bookRepository.LoadAnnotations(books);
+                }
+                catch (Exception ex) { Log.WriteLine(LogLevel.Warning, "Sequence annotation prefetch failed: {0}", ex.Message); }
+            });
+        }
+
+        public static void PrefetchAuthorAnnotations(string author, AuthorBookSortOrder sortOrder, int offset, int limit)
+        {
+            if (bookRepository == null || !AnnotationPrefetchEnabled()) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    int total;
+                    var books = bookRepository.GetBooksByAuthorPage(author, sortOrder, offset, limit, out total);
+                    bookRepository.LoadAnnotations(books);
+                }
+                catch (Exception ex) { Log.WriteLine(LogLevel.Warning, "Author annotation prefetch failed: {0}", ex.Message); }
+            });
+        }
+
+        public static void PrefetchAuthorSequenceAnnotations(string author, string sequence, int offset, int limit)
+        {
+            if (bookRepository == null || !AnnotationPrefetchEnabled()) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    int total;
+                    var books = bookRepository.GetBooksByAuthorAndSequencePage(author, sequence, offset, limit, out total);
+                    bookRepository.LoadAnnotations(books);
+                }
+                catch (Exception ex) { Log.WriteLine(LogLevel.Warning, "Author-sequence annotation prefetch failed: {0}", ex.Message); }
+            });
         }
 
         /// <summary>

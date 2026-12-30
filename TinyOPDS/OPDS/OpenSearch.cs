@@ -40,7 +40,7 @@ namespace TinyOPDS.OPDS
             return doc;
         }
 
-        public XDocument Search(string searchPattern, string searchType = "", bool fb2Only = false, int pageNumber = 0)
+        public XDocument Search(string searchPattern, string searchType = "", bool fb2Only = false, int pageNumber = 0, int threshold = 100)
         {
             if (!string.IsNullOrEmpty(searchPattern))
                 searchPattern = Utils.UrlDecode(searchPattern).Trim().ToLower();
@@ -137,7 +137,7 @@ namespace TinyOPDS.OPDS
             {
                 // Delegate to AuthorsCatalog
                 Log.WriteLine(LogLevel.Info, "OpenSearch: showing authors catalog");
-                return new AuthorsCatalog().GetCatalog(searchPattern, true);
+                return new AuthorsCatalog().GetCatalog(searchPattern, true, threshold);
             }
             // If only books found or explicitly searching for books
             else if (searchType.Equals("books") || (titles.Count > 0 && authors.Count == 0))
@@ -145,7 +145,7 @@ namespace TinyOPDS.OPDS
                 // Delegate to BooksCatalog
                 Log.WriteLine(LogLevel.Info, "OpenSearch: showing books catalog");
                 if (pageNumber > 0) searchPattern += "/" + pageNumber;
-                return new BooksCatalog().GetCatalogByTitle(searchPattern, fb2Only, 0, 1000, true);
+                return new BooksCatalog().GetCatalogByTitle(searchPattern, fb2Only, 0, threshold, true);
             }
 
             // If no results found at all, return empty results with helpful message

@@ -519,6 +519,59 @@ namespace TinyOPDS.Data
             WHERE s.Name = @SequenceName AND b.ReplacedByID IS NULL
             ORDER BY bs.NumberInSequence";
 
+        public const string SelectBooksBySequencePage = @"
+            SELECT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
+                   b.DuplicateKey, b.ReplacedByID, b.ContentHash,
+                   bs.NumberInSequence
+            FROM Books b
+            INNER JOIN BookSequences bs ON b.ID = bs.BookID
+            INNER JOIN Sequences s ON bs.SequenceID = s.ID
+            WHERE s.Name = @SequenceName AND b.ReplacedByID IS NULL
+            ORDER BY bs.NumberInSequence, b.Title
+            LIMIT @Limit OFFSET @Offset";
+
+        public const string SelectBooksByAuthorAndSequencePage = @"
+            SELECT b.ID, b.Version, b.FileName, b.Title, b.Language, b.BookDate, b.DocumentDate,
+                   b.Annotation, b.AnnotationResolved, b.DocumentSize, b.AddedDate, b.DocumentIDTrusted,
+                   b.DuplicateKey, b.ReplacedByID, b.ContentHash,
+                   bs.NumberInSequence
+            FROM Books b
+            INNER JOIN BookAuthors ba ON b.ID = ba.BookID
+            INNER JOIN Authors a ON ba.AuthorID = a.ID
+            INNER JOIN BookSequences bs ON b.ID = bs.BookID
+            INNER JOIN Sequences s ON bs.SequenceID = s.ID
+            WHERE a.Name = @AuthorName COLLATE NOCASE AND s.Name = @SequenceName AND b.ReplacedByID IS NULL
+            ORDER BY bs.NumberInSequence, b.Title
+            LIMIT @Limit OFFSET @Offset";
+
+        public const string CountBooksByAuthorAndSequence = @"
+            SELECT COUNT(*) FROM Books b
+            INNER JOIN BookAuthors ba ON b.ID = ba.BookID
+            INNER JOIN Authors a ON ba.AuthorID = a.ID
+            INNER JOIN BookSequences bs ON b.ID = bs.BookID
+            INNER JOIN Sequences s ON bs.SequenceID = s.ID
+            WHERE a.Name = @AuthorName COLLATE NOCASE AND s.Name = @SequenceName AND b.ReplacedByID IS NULL";
+
+        public const string SelectAuthorBookRefs = @"
+            SELECT b.ID, b.Title, b.BookDate,
+                   CASE WHEN EXISTS (SELECT 1 FROM BookSequences bs WHERE bs.BookID = b.ID) THEN 1 ELSE 0 END AS HasSeries
+            FROM Books b
+            INNER JOIN BookAuthors ba ON b.ID = ba.BookID
+            INNER JOIN Authors a ON ba.AuthorID = a.ID
+            WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL";
+
+        public const string SelectAuthorSeriesWithCount = @"
+            SELECT s.Name, COUNT(DISTINCT b.ID) as BookCount
+            FROM Books b
+            INNER JOIN BookAuthors ba ON b.ID = ba.BookID
+            INNER JOIN Authors a ON ba.AuthorID = a.ID
+            INNER JOIN BookSequences bs ON b.ID = bs.BookID
+            INNER JOIN Sequences s ON bs.SequenceID = s.ID
+            WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL
+            GROUP BY s.ID, s.Name
+            ORDER BY s.Name";
+
         // Unary '+' on ReplacedByID keeps the planner from driving the join by idx_books_replacedby:
         // almost all books have NULL there, so it would walk the whole library instead of one genre
         public const string SelectBooksByGenre = @"

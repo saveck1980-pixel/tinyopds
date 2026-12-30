@@ -10,14 +10,23 @@
  */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace TinyOPDS.Data
 {
+    public enum AuthorBookSortOrder
+    {
+        Alphabetic,
+        ByDate,
+        NoSeries
+    }
+
     public class BookRepository
     {
         private readonly DatabaseManager db;
@@ -26,6 +35,9 @@ namespace TinyOPDS.Data
 
         // Thread safety for batch operations
         private static readonly object batchLock = new object();
+        private static readonly object annotationPersistLock = new object();
+        private static readonly ConcurrentDictionary<string, Lazy<AnnotationExtractionResult>> inFlightAnnotations =
+            new ConcurrentDictionary<string, Lazy<AnnotationExtractionResult>>(StringComparer.Ordinal);
 
         public BookRepository(DatabaseManager database)
         {
@@ -548,56 +560,80 @@ namespace TinyOPDS.Data
                 concurrency = parsed;
             concurrency = Math.Max(1, Math.Min(concurrency, pending.Count));
 
-            var results = new AnnotationExtractionResult[pending.Count];
-            if (concurrency == 1)
-            {
-                for (int i = 0; i < pending.Count; i++)
-                    results[i] = AnnotationExtractor.Extract(pending[i]);
-            }
-            else
-            {
-                Parallel.For(0, pending.Count, new ParallelOptions { MaxDegreeOfParallelism = concurrency },
-                    i => results[i] = AnnotationExtractor.Extract(pending[i]));
-            }
-
-            var resolved = new List<KeyValuePair<Book, AnnotationExtractionResult>>();
+            // Concurrent requests for the same book share one extraction instead of running 7z twice
+            var lazyTasks = new Lazy<AnnotationExtractionResult>[pending.Count];
             for (int i = 0; i < pending.Count; i++)
             {
-                var result = results[i];
-                if (result == null) continue;
                 Book book = pending[i];
-                if (result.Resolved)
-                {
-                    book.Annotation = result.Annotation ?? string.Empty;
-                    book.AnnotationResolved = true;
-                    resolved.Add(new KeyValuePair<Book, AnnotationExtractionResult>(book, result));
-                }
+                lazyTasks[i] = inFlightAnnotations.GetOrAdd(book.ID, id =>
+                    new Lazy<AnnotationExtractionResult>(() => AnnotationExtractor.Extract(book),
+                        LazyThreadSafetyMode.ExecutionAndPublication));
             }
-            if (resolved.Count == 0) return;
 
-            IDbTransaction transaction = null;
             try
             {
-                transaction = db.BeginTransactionWithObject();
-                foreach (var item in resolved)
+                var results = new AnnotationExtractionResult[pending.Count];
+                if (concurrency == 1)
                 {
-                    db.ExecuteNonQueryInTransaction(
-                        "UPDATE Books SET Annotation = @Annotation, AnnotationResolved = 1 WHERE ID = @ID",
-                        transaction,
-                        DatabaseManager.CreateParameter("@Annotation", item.Key.Annotation),
-                        DatabaseManager.CreateParameter("@ID", item.Key.ID));
+                    for (int i = 0; i < pending.Count; i++)
+                        results[i] = lazyTasks[i].Value;
                 }
-                transaction.Commit();
-                Log.WriteLine(LogLevel.Info, "Loaded and cached {0} annotation(s)", resolved.Count);
-            }
-            catch (Exception ex)
-            {
-                try { transaction?.Rollback(); } catch { }
-                Log.WriteLine(LogLevel.Warning, "Failed to cache {0} annotation(s): {1}", resolved.Count, ex.Message);
+                else
+                {
+                    Parallel.For(0, pending.Count, new ParallelOptions { MaxDegreeOfParallelism = concurrency },
+                        i => results[i] = lazyTasks[i].Value);
+                }
+
+                var resolved = new List<KeyValuePair<Book, AnnotationExtractionResult>>();
+                for (int i = 0; i < pending.Count; i++)
+                {
+                    var result = results[i];
+                    if (result == null) continue;
+                    Book book = pending[i];
+                    if (result.Resolved)
+                    {
+                        book.Annotation = result.Annotation ?? string.Empty;
+                        book.AnnotationResolved = true;
+                        resolved.Add(new KeyValuePair<Book, AnnotationExtractionResult>(book, result));
+                    }
+                }
+                if (resolved.Count == 0) return;
+
+                lock (annotationPersistLock)
+                {
+                    IDbTransaction transaction = null;
+                    try
+                    {
+                        transaction = db.BeginTransactionWithObject();
+                        foreach (var item in resolved)
+                        {
+                            db.ExecuteNonQueryInTransaction(
+                                "UPDATE Books SET Annotation = @Annotation, AnnotationResolved = 1 WHERE ID = @ID",
+                                transaction,
+                                DatabaseManager.CreateParameter("@Annotation", item.Key.Annotation),
+                                DatabaseManager.CreateParameter("@ID", item.Key.ID));
+                        }
+                        transaction.Commit();
+                        Log.WriteLine(LogLevel.Info, "Loaded and cached {0} annotation(s)", resolved.Count);
+                    }
+                    catch (Exception ex)
+                    {
+                        try { transaction?.Rollback(); } catch { }
+                        Log.WriteLine(LogLevel.Warning, "Failed to cache {0} annotation(s): {1}", resolved.Count, ex.Message);
+                    }
+                    finally
+                    {
+                        transaction?.Dispose();
+                    }
+                }
             }
             finally
             {
-                transaction?.Dispose();
+                foreach (var book in pending)
+                {
+                    Lazy<AnnotationExtractionResult> removed;
+                    inFlightAnnotations.TryRemove(book.ID, out removed);
+                }
             }
         }
 
@@ -829,6 +865,204 @@ namespace TinyOPDS.Data
             return books;
         }
 
+        /// <summary>
+        /// Get one page of books in a series, ordered and limited in SQL. Relations are loaded
+        /// only for the returned page.
+        /// </summary>
+        public List<Book> GetBooksBySequencePage(string sequence, int offset, int limit, bool loadRelations, out int totalCount)
+        {
+            totalCount = GetBooksBySequenceCount(sequence);
+            try
+            {
+                string query = ApplyLanguageFilter(DatabaseSchema.SelectBooksBySequencePage);
+                var books = db.ExecuteQuery<Book>(query,
+                    reader => {
+                        var book = MapBook(reader);
+                        uint number = 0;
+                        try { number = DatabaseManager.GetUInt32(reader, "NumberInSequence"); } catch { }
+                        book.Sequences = new List<BookSequenceInfo> { new BookSequenceInfo(sequence, number) };
+                        return book;
+                    },
+                    AddLanguageParameter(
+                        DatabaseManager.CreateParameter("@SequenceName", sequence),
+                        DatabaseManager.CreateParameter("@Offset", offset),
+                        DatabaseManager.CreateParameter("@Limit", limit)));
+
+                if (loadRelations && books.Count > 0)
+                {
+                    var savedNumbers = new Dictionary<string, uint>(books.Count);
+                    foreach (var book in books)
+                        if (book.Sequences.Count > 0) savedNumbers[book.ID] = book.Sequences[0].NumberInSequence;
+                    LoadBookRelationsBatch(books);
+                    foreach (var book in books)
+                    {
+                        if (savedNumbers.TryGetValue(book.ID, out uint number) && book.Sequences != null)
+                        {
+                            book.Sequences.RemoveAll(s => s.Name == sequence);
+                            book.Sequences.Insert(0, new BookSequenceInfo(sequence, number));
+                        }
+                    }
+                }
+                return books;
+            }
+            catch (Exception ex)
+            {
+                Log.WriteLine(LogLevel.Error, "Error getting sequence page {0}: {1}", sequence, ex.Message);
+                return new List<Book>();
+            }
+        }
+
+        /// <summary>
+        /// Get one page of an author's books. SQL returns lightweight refs (no relations),
+        /// sorting/paging is done on them, and full Book objects with relations are loaded
+        /// only for the visible page.
+        /// </summary>
+        public List<Book> GetBooksByAuthorPage(string authorName, AuthorBookSortOrder sortOrder, int offset, int limit, out int totalCount)
+        {
+            totalCount = 0;
+            try
+            {
+                string query = DatabaseSchema.SelectAuthorBookRefs;
+                if (sortOrder == AuthorBookSortOrder.NoSeries)
+                {
+                    query = query.Replace("WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL",
+                        "WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL AND NOT EXISTS (SELECT 1 FROM BookSequences bs0 WHERE bs0.BookID = b.ID)");
+                }
+                query = ApplyLanguageFilter(query);
+                var refs = db.ExecuteQuery<(string ID, string Title, int Year)>(
+                    query,
+                    reader =>
+                    {
+                        DateTime bookDate = DatabaseManager.GetDateTime(reader, "BookDate") ?? DateTime.MinValue;
+                        int year = bookDate.Year > 1800 && bookDate.Year <= DateTime.Now.Year && bookDate.TimeOfDay == TimeSpan.Zero
+                            ? bookDate.Year : 0;
+                        return (reader.GetString(0), reader.GetString(1), year);
+                    },
+                    AddLanguageParameter(DatabaseManager.CreateParameter("@AuthorName", authorName)));
+
+                if (sortOrder == AuthorBookSortOrder.ByDate)
+                    refs = refs.OrderByDescending(r => r.Year).ThenBy(r => r.Title).ToList();
+                else
+                    refs = refs.OrderBy(r => r.Title, new OPDSComparer(Properties.Settings.Default.SortOrder > 0)).ToList();
+
+                totalCount = refs.Count;
+                if (offset < 0) offset = 0;
+                var pageIds = refs.Skip(offset).Take(Math.Max(0, limit)).Select(r => r.ID).ToList();
+                return GetBooksByIds(pageIds);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteLine(LogLevel.Error, "Error getting author page {0}: {1}", authorName, ex.Message);
+                return new List<Book>();
+            }
+        }
+
+        public List<(string Name, int BookCount)> GetAuthorSeriesWithCount(string authorName)
+        {
+            try
+            {
+                string query = DatabaseSchema.SelectAuthorSeriesWithCount;
+                string languageFilter = GetLanguageFilter();
+                if (!string.IsNullOrEmpty(languageFilter))
+                    query = query.Replace("WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL",
+                        "WHERE a.Name = @AuthorName COLLATE NOCASE AND b.ReplacedByID IS NULL AND b.Language = @Language");
+                return db.ExecuteQuery<(string Name, int BookCount)>(query,
+                    reader => (reader.GetString(0), Convert.ToInt32(reader.GetValue(1))),
+                    AddLanguageParameter(DatabaseManager.CreateParameter("@AuthorName", authorName)));
+            }
+            catch (Exception ex)
+            {
+                Log.WriteLine(LogLevel.Error, "Error getting author series for {0}: {1}", authorName, ex.Message);
+                return new List<(string Name, int BookCount)>();
+            }
+        }
+
+        public List<Book> GetBooksByAuthorAndSequencePage(string authorName, string sequence, int offset, int limit, out int totalCount)
+        {
+            totalCount = 0;
+            try
+            {
+                string languageFilter = GetLanguageFilter();
+                string countQuery = DatabaseSchema.CountBooksByAuthorAndSequence;
+                if (!string.IsNullOrEmpty(languageFilter))
+                    countQuery += " AND b.Language = @Language";
+                var countParams = new List<IDbDataParameter>
+                {
+                    DatabaseManager.CreateParameter("@AuthorName", authorName),
+                    DatabaseManager.CreateParameter("@SequenceName", sequence)
+                };
+                if (!string.IsNullOrEmpty(languageFilter))
+                    countParams.Add(DatabaseManager.CreateParameter("@Language", languageFilter));
+                totalCount = Convert.ToInt32(db.ExecuteScalar(countQuery, countParams.ToArray()) ?? 0);
+
+                string query = ApplyLanguageFilter(DatabaseSchema.SelectBooksByAuthorAndSequencePage);
+                var books = db.ExecuteQuery<Book>(query,
+                    reader =>
+                    {
+                        var book = MapBook(reader);
+                        uint number = 0;
+                        try { number = DatabaseManager.GetUInt32(reader, "NumberInSequence"); } catch { }
+                        book.Sequences = new List<BookSequenceInfo> { new BookSequenceInfo(sequence, number) };
+                        return book;
+                    },
+                    AddLanguageParameter(
+                        DatabaseManager.CreateParameter("@AuthorName", authorName),
+                        DatabaseManager.CreateParameter("@SequenceName", sequence),
+                        DatabaseManager.CreateParameter("@Offset", offset),
+                        DatabaseManager.CreateParameter("@Limit", limit)));
+
+                if (books.Count > 0)
+                {
+                    var savedNumbers = new Dictionary<string, uint>(books.Count);
+                    foreach (var book in books)
+                        if (book.Sequences.Count > 0) savedNumbers[book.ID] = book.Sequences[0].NumberInSequence;
+                    LoadBookRelationsBatch(books);
+                    foreach (var book in books)
+                    {
+                        if (savedNumbers.TryGetValue(book.ID, out uint number) && book.Sequences != null)
+                        {
+                            book.Sequences.RemoveAll(s => s.Name == sequence);
+                            book.Sequences.Insert(0, new BookSequenceInfo(sequence, number));
+                        }
+                    }
+                }
+                return books;
+            }
+            catch (Exception ex)
+            {
+                Log.WriteLine(LogLevel.Error, "Error getting author-sequence page: {0}", ex.Message);
+                return new List<Book>();
+            }
+        }
+
+        private List<Book> GetBooksByIds(List<string> ids)
+        {
+            if (ids == null || ids.Count == 0) return new List<Book>();
+            var byId = new Dictionary<string, Book>(StringComparer.Ordinal);
+            const int chunkSize = 400;
+            for (int offset = 0; offset < ids.Count; offset += chunkSize)
+            {
+                int count = Math.Min(chunkSize, ids.Count - offset);
+                var names = new string[count];
+                var parameters = new IDbDataParameter[count];
+                for (int i = 0; i < count; i++)
+                {
+                    names[i] = "@id" + i;
+                    parameters[i] = DatabaseManager.CreateParameter(names[i], ids[offset + i]);
+                }
+                string sql =
+                    "SELECT ID, Version, FileName, Title, Language, BookDate, DocumentDate, " +
+                    "Annotation, AnnotationResolved, DocumentSize, AddedDate, DocumentIDTrusted, " +
+                    "DuplicateKey, ReplacedByID, ContentHash FROM Books WHERE ID IN (" +
+                    string.Join(",", names) + ") AND ReplacedByID IS NULL";
+                var chunk = db.ExecuteQuery<Book>(sql, MapBook, parameters);
+                foreach (var book in chunk) byId[book.ID] = book;
+            }
+            var page = ids.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
+            LoadBookRelationsBatch(page);
+            return page;
+        }
+
         /// <param name="loadRelations">False for large lists shown page by page: load relations later
         /// only for the visible page with LoadBooksRelations</param>
         public List<Book> GetBooksByGenre(string genreTag, bool loadRelations = true)
@@ -972,9 +1206,7 @@ namespace TinyOPDS.Data
                         AddLanguageParameter(DatabaseManager.CreateParameter("@Title", FoldYo(searchPattern))));
                 }
 
-                // Load book relations in batch (avoids N+1 queries)
-                LoadBookRelationsBatch(books);
-
+                // Relations are loaded only for the visible page by the OPDS catalog
                 Log.WriteLine(LogLevel.Info, "GetBooksForOpenSearch: found {0} books", books.Count);
                 return books.Distinct().ToList();
             }

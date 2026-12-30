@@ -53,7 +53,7 @@ namespace TinyOPDS.Server
                     if (request.StartsWith("/search"))
                     {
                         Log.WriteLine(LogLevel.Info, "Search request returned no results, generating empty search response");
-                        xml = new OpenSearch().Search("", "", acceptFB2).ToStringWithDeclaration();
+                        xml = new OpenSearch().Search("", "", acceptFB2, 0, threshold).ToStringWithDeclaration();
                     }
                     else
                     {
@@ -235,7 +235,7 @@ namespace TinyOPDS.Server
             }
             else if (request.StartsWith("/search"))
             {
-                return HandleSearchRequest(pathParts, acceptFB2);
+                return HandleSearchRequest(pathParts, acceptFB2, threshold);
             }
 
             Log.WriteLine(LogLevel.Warning, "No matching route found for request: {0}", request);
@@ -359,7 +359,7 @@ namespace TinyOPDS.Server
         /// <summary>
         /// Handles search requests
         /// </summary>
-        private string HandleSearchRequest(string[] pathParts, bool acceptFB2)
+        private string HandleSearchRequest(string[] pathParts, bool acceptFB2, int threshold)
         {
             Log.WriteLine(LogLevel.Info, "Handling search request with {0} parts", pathParts.Length);
 
@@ -369,7 +369,7 @@ namespace TinyOPDS.Server
                 {
                     string searchTerm = pathParts[2];
                     Log.WriteLine(LogLevel.Info, "Simple search term: '{0}'", searchTerm);
-                    return new OpenSearch().Search(searchTerm, "", acceptFB2).ToStringWithDeclaration();
+                    return new OpenSearch().Search(searchTerm, "", acceptFB2, 0, threshold).ToStringWithDeclaration();
                 }
                 else if (pathParts[1].Equals("searchType") && pathParts.Length > 4)
                 {
@@ -381,7 +381,7 @@ namespace TinyOPDS.Server
                     string searchType = pathParts[2];
                     string searchTerm = pathParts[4];
                     Log.WriteLine(LogLevel.Info, "Advanced search - type: '{0}', term: '{1}', page: {2}", searchType, searchTerm, pageNumber);
-                    return new OpenSearch().Search(searchTerm, searchType, acceptFB2, pageNumber).ToStringWithDeclaration();
+                    return new OpenSearch().Search(searchTerm, searchType, acceptFB2, pageNumber, threshold).ToStringWithDeclaration();
                 }
             }
             return null;

@@ -69,6 +69,7 @@ to a reader app (KOReader, Moon+ Reader, FBReader, etc.)
 | `TINYOPDS_SEVENZIPPATH` | auto | Path to `7z`/`7zz` if it is not in `PATH` (the image already includes `p7zip-full`) |
 | `TINYOPDS_7ZIP_CONCURRENCY` | `4` | Number of parallel external `7z` extractions |
 | `TINYOPDS_ANNOTATION_CONCURRENCY` | `4` | Number of parallel INPX annotation extractions for one page |
+| `TINYOPDS_ANNOTATION_PREFETCH` | `1` | Prefetch annotations for the next page in background; set `0` to switch off |
 | `TINYOPDS_<SETTING>` | | Any setting of `TinyOPDS.config`, name in upper case |
 
 The library is scanned on every start: the first scan indexes all books, the next ones add only new books.
