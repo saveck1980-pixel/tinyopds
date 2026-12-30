@@ -681,6 +681,15 @@ namespace TinyOPDS.Data
                 RefreshCacheInternal();
             }
 
+            // New books/genres/series of the scan: drop navigation caches and reload genre definitions
+            lock (navigationCacheLock)
+            {
+                cachedGenreStatistics = null;
+                cachedSequencesWithCount = null;
+                navigationCacheKey = null;
+            }
+            LoadGenresFromDatabase();
+
             // New authors of the scan
             RefreshAuthorsCacheAsync();
         }

@@ -718,29 +718,25 @@ namespace TinyOPDS.Data
 
                     var doc = XDocument.Load(stream);
 
-                    // Count genres in XML
-                    int xmlGenreCount = 0;
-                    int xmlMainGenreCount = 0;
+                    // Compare unique tags, not element count (the XML may contain repeated tags)
+                    var xmlGenreTags = doc.Descendants("subgenre")
+                        .Select(s => s.Attribute("tag")?.Value)
+                        .Where(t => !string.IsNullOrEmpty(t))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    int xmlGenreCount = xmlGenreTags.Count;
+                    var existingGenreTags = new HashSet<string>(
+                        ExecuteQuery("SELECT Tag FROM Genres", reader => reader.GetString(0)),
+                        StringComparer.OrdinalIgnoreCase);
 
-                    foreach (var genreElement in doc.Descendants("genre"))
-                    {
-                        xmlMainGenreCount++;
-                        xmlGenreCount += genreElement.Descendants("subgenre").Count();
-                    }
-
-                    // Check current count in database (excluding special _MAIN_ entries)
-                    var currentCount = ExecuteScalar(DatabaseSchema.CountGenresExcludingMain);
-                    int dbGenreCount = Convert.ToInt32(currentCount ?? 0);
-
-                    // Only proceed if XML has more genres or database is empty
-                    if (dbGenreCount >= xmlGenreCount)
+                    if (xmlGenreTags.All(t => existingGenreTags.Contains(t)))
                     {
                         Log.WriteLine("Genres are up to date ({0} genres in database, {1} in XML)",
-                            dbGenreCount, xmlGenreCount);
+                            existingGenreTags.Count, xmlGenreCount);
                         return;
                     }
 
-                    Log.WriteLine("Updating genres: {0} in database, {1} in XML", dbGenreCount, xmlGenreCount);
+                    Log.WriteLine("Updating genres: {0} in database, {1} in XML", existingGenreTags.Count, xmlGenreCount);
 
                     IDbTransaction transaction = null;
                     try

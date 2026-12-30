@@ -15,6 +15,7 @@
 using System;
 using System.IO;
 using System.Collections;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -91,6 +92,28 @@ namespace TinyOPDS
         private static bool? isWindows;
         private static bool? canWriteToExeDirectory;
         private static string serviceFilesLocation;
+
+        private static readonly Dictionary<string, string> GenreAliases =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "popadancy", "popadanec" },
+                { "шпионский детектив", "det_espionage" },
+                { "биографии и мемуары", "nonf_biography" },
+                { "det_other", "detective" },
+                { "slavic_fantasy", "russian_fantasy" },
+                { "fantasy_alt_hist", "sf_history_avant" },
+            };
+
+        /// <summary>
+        /// Normalize an FB2/INPX genre tag and map known Flibusta aliases to the local taxonomy.
+        /// </summary>
+        public static string NormalizeGenreTag(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return string.Empty;
+            string normalized = tag.Trim().ToLowerInvariant();
+            string canonical;
+            return GenreAliases.TryGetValue(normalized, out canonical) ? canonical : normalized;
+        }
 
         /// <summary>
         /// Decode a value from a URL path segment or query. A raw '+' is a space in form encoding,

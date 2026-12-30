@@ -46,6 +46,20 @@
 		<subgenre tag="horror_usa" ru="Американские ужасы">American Horror</subgenre>
 		<subgenre tag="vampire_book" ru="Про вампиров">Vampire fiction</subgenre>
 		<subgenre tag="magician_book" ru="Магия и волшебники">Wizardry &amp; Magic</subgenre>
+		<subgenre tag="boyar_anime" ru="Бояръ-аниме">Boyar anime</subgenre>
+		<subgenre tag="sf_realrpg" ru="РеалРПГ">Real RPG</subgenre>
+		<subgenre tag="sf_su" ru="Советская фантастика">Soviet SF</subgenre>
+		<subgenre tag="sf_industrial_magic" ru="Индустриальная магия">Industrial magic</subgenre>
+		<subgenre tag="sf_writing" ru="Фантастика о писателях">SF about writers</subgenre>
+		<subgenre tag="magic_school" ru="Школа магии">Magic school</subgenre>
+		<subgenre tag="everyday_fantasy" ru="Бытовое фэнтези">Everyday fantasy</subgenre>
+		<subgenre tag="adventure_fantasy" ru="Приключенческое фэнтези">Adventure fantasy</subgenre>
+		<subgenre tag="asian_fantasy" ru="Азиатское фэнтези">Asian fantasy</subgenre>
+		<subgenre tag="dark_fantasy" ru="Тёмное фэнтези">Dark fantasy</subgenre>
+		<subgenre tag="dystopian" ru="Антиутопия">Dystopia</subgenre>
+		<subgenre tag="utopia" ru="Утопия">Utopia</subgenre>
+		<subgenre tag="foreign_sf" ru="Зарубежная фантастика">Foreign SF</subgenre>
+		<subgenre tag="fantasy_det" ru="Детективное фэнтези">Fantasy detective</subgenre>
 	</genre>
 	<genre ru="Детективы и Триллеры" name="Detectives, Thrillers">
 		<subgenre tag="sf_detective" ru="Детективная фантастика">Detective SF</subgenre>
@@ -69,6 +83,9 @@
 		<subgenre tag="det_cozy" ru="Дамский детективный роман">Cozy Mysteries</subgenre>
 		<subgenre tag="det_su" ru="Советский детектив">Soviet detective</subgenre>
 		<subgenre tag="thriller_psychology" ru="Психологический триллер">Psychology thriller</subgenre>
+		<subgenre tag="det_lady" ru="Дамский детектив">Lady detective</subgenre>
+		<subgenre tag="det_artifact" ru="Артефакт-детектив">Artifact detective</subgenre>
+		<subgenre tag="thriller_mystery" ru="Мистический триллер">Mystery thriller</subgenre>
 	</genre>
 	<genre ru="Проза" name="Prose">
 		<subgenre tag="prose" ru="Проза">Prose</subgenre>
@@ -160,6 +177,21 @@
 		<subgenre tag="teens_sf" ru="Фантастика для подростков">YA Science Fiction</subgenre>
 		<subgenre tag="teens_health" ru="Здоровье для подростков">YA Health</subgenre>
 		<subgenre tag="teens_social" ru="Обществознание для подростков">YA Social Studies</subgenre>
+		<subgenre tag="child_tale_russian_writers" ru="Сказки русских писателей">Russian writers' tales</subgenre>
+		<subgenre tag="child_tale_foreign_writers" ru="Сказки зарубежных писателей">Foreign writers' tales</subgenre>
+		<subgenre tag="child_sf_fantasy" ru="Детская фантастика: фэнтези">Children's SF: fantasy</subgenre>
+		<subgenre tag="child_sf_horror" ru="Детские ужасы">Children's horror</subgenre>
+		<subgenre tag="child_sf_space" ru="Детская космическая фантастика">Children's space SF</subgenre>
+		<subgenre tag="child_sf_hronoopera" ru="Детская хроноопера">Children's chrono-opera</subgenre>
+		<subgenre tag="child_adv_animal" ru="Детская проза о животных">Children's animal prose</subgenre>
+		<subgenre tag="child_det_children_detectives" ru="Детские детективы">Children's detectives</subgenre>
+		<subgenre tag="child_det_other" ru="Детские остросюжетные: прочее">Children's detective: other</subgenre>
+		<subgenre tag="child_det_animal_detectives" ru="Детские детективы о животных">Children's animal detectives</subgenre>
+		<subgenre tag="child_prose_humor" ru="Детская юмористическая проза">Children's humor prose</subgenre>
+		<subgenre tag="child_prose_history" ru="Детская историческая проза">Children's historical prose</subgenre>
+		<subgenre tag="child_prose_romantic" ru="Детская романтическая проза">Children's romantic prose</subgenre>
+		<subgenre tag="child_dramaturgy" ru="Детская драматургия">Children's drama</subgenre>
+		<subgenre tag="child_psychology" ru="Детская психология">Children's psychology</subgenre>
 	</genre>
 	<genre ru="Поэзия" name="Poetry, Dramaturgy">
 		<subgenre tag="child_verse" ru="Детские стихи">Verses for Kids</subgenre>
@@ -244,6 +276,7 @@
 		<subgenre tag="science_earth" ru="Науки о Земле">Earth Science</subgenre>
 		<subgenre tag="science_history_philosophy" ru="История и философия науки">History &amp; Philosophy of Science</subgenre>
 		<subgenre tag="science_measurement" ru="Измерения">Measurement</subgenre>
+		<subgenre tag="sci_psychology_popular" ru="Популярная психология">Popular psychology</subgenre>
 	</genre>
 	<genre ru="Компьютеры и Интернет" name="Computers">
 		<subgenre tag="comp_www" ru="Интернет">Internet</subgenre>
@@ -348,6 +381,9 @@
 		<subgenre tag="comics" ru="Комиксы">Comics</subgenre>
 		<subgenre tag="network_literature" ru="Самиздат, сетевая литература">Network literature</subgenre>
 		<subgenre tag="diafilm" ru="Диафильмы">Diafilm</subgenre>
+		<subgenre tag="fan_translation" ru="Любительский перевод">Fan translation</subgenre>
+		<subgenre tag="computer_translation" ru="Компьютерный перевод">Machine translation</subgenre>
+		<subgenre tag="dorama" ru="Дорама">Dorama</subgenre>
 	</genre>
 	<genre ru="Деловая литература" name="Economy, Business">
 		<subgenre tag="banking" ru="Банковское дело">Banking</subgenre>
@@ -398,6 +434,11 @@
 		<subgenre tag="outdoors_conservation" ru="Охрана природы">Conservation</subgenre>
 		<subgenre tag="outdoors_hunt_fish" ru="Охота и рыбалка">Hunting &amp; Fishing</subgenre>
 		<subgenre tag="people" ru="Люди">People</subgenre>
+		<subgenre tag="nonf_biography_writers" ru="Биографии писателей">Writers' biographies</subgenre>
+		<subgenre tag="nonf_biography_historical" ru="Биографии исторических личностей">Historical biographies</subgenre>
+		<subgenre tag="nonf_biography_celebrities" ru="Биографии знаменитостей">Celebrities' biographies</subgenre>
+		<subgenre tag="nonf_biography_military_figures" ru="Биографии военных деятелей">Military biographies</subgenre>
+		<subgenre tag="auto_biography" ru="Автобиография">Autobiography</subgenre>
 	</genre>
 	<genre ru="Драматургия" name="Dramaturgy">
 		<subgenre tag="dramaturgy" ru="Драматургия: прочее">Dramaturgy</subgenre>
@@ -443,5 +484,7 @@
 		<subgenre tag="art_world_culture" ru="Мировая художественная культура">World Art</subgenre>
 		<subgenre tag="art_criticism" ru="Искусствоведение">Criticism</subgenre>
 		<subgenre tag="art" ru="Искусство (общее)">Art (general)</subgenre>
+		<subgenre tag="llm_art" ru="Нейросетевое искусство">AI art</subgenre>
+		<subgenre tag="about_musicians" ru="О музыкантах">About musicians</subgenre>
 	</genre>
 </root>

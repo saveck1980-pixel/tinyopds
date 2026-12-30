@@ -315,7 +315,7 @@ namespace TinyOPDS.Data
         {
             // Version prefix: bumped when the importer's interpretation of .inp data changes,
             // so an existing database is re-imported once after an upgrade
-            return string.Format(CultureInfo.InvariantCulture, "utf8-v3:{0}:{1}:{2}",
+            return string.Format(CultureInfo.InvariantCulture, "utf8-v4:{0}:{1}:{2}",
                 entry.Length, entry.CompressedLength, entry.LastWriteTime.UtcTicks);
         }
 
@@ -665,9 +665,8 @@ namespace TinyOPDS.Data
 
                     foreach (string genre in SplitValues(fieldMap.Get(parts, fieldMap.Genres)))
                     {
-                        string tag = genre.Trim().ToLowerInvariant();
-                        if (tag.Length > 0 && (validGenres.Count == 0 || validGenres.Contains(tag)))
-                            row.Genres.Add(tag);
+                        string tag = Utils.NormalizeGenreTag(genre);
+                        if (tag.Length > 0) row.Genres.Add(tag);
                     }
 
                     // A colon in the SERIES field is part of the series name (Flibusta often uses
@@ -704,27 +703,32 @@ namespace TinyOPDS.Data
                     chunk.Add(row);
                     if (chunk.Count >= chunkSize)
                     {
-                        FlushInpxChunk(conn, chunk, authorCache, seriesCache, addedDate, result);
+                        FlushInpxChunk(conn, chunk, authorCache, seriesCache, validGenres, addedDate, result);
                         chunk.Clear();
                     }
                 }
             }
             if (chunk.Count > 0)
             {
-                FlushInpxChunk(conn, chunk, authorCache, seriesCache, addedDate, result);
+                FlushInpxChunk(conn, chunk, authorCache, seriesCache, validGenres, addedDate, result);
                 chunk.Clear();
             }
         }
 
         private static void FlushInpxChunk(IDbConnection conn, List<InpxBookRow> chunk,
             Dictionary<string, long> authorCache, Dictionary<string, long> seriesCache,
-            DateTime addedDate, InpxImportResult result)
+            HashSet<string> validGenres, DateTime addedDate, InpxImportResult result)
         {
             // Collect new authors and series for this chunk
             var newAuthors = new Dictionary<string, AuthorInfo>(StringComparer.OrdinalIgnoreCase);
             var newSeries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // key -> display name
+            var newGenres = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var book in chunk)
             {
+                foreach (string genre in book.Genres)
+                {
+                    if (!validGenres.Contains(genre)) newGenres.Add(genre);
+                }
                 foreach (string author in book.Authors)
                 {
                     if (!authorCache.ContainsKey(author) && !newAuthors.ContainsKey(author))
@@ -812,6 +816,20 @@ namespace TinyOPDS.Data
                     }
                     foreach (var key in newSeries.Keys)
                         if (!seriesCache.ContainsKey(key)) seriesCache[key] = 0;
+                }
+
+                if (newGenres.Count > 0)
+                {
+                    var sb = new StringBuilder("INSERT OR IGNORE INTO Genres(Tag,ParentName,Name,Translation) VALUES ");
+                    bool first = true;
+                    foreach (string tag in newGenres)
+                    {
+                        if (!first) sb.Append(',');
+                        first = false;
+                        sb.Append('(').Append(SqlStr(tag)).Append(",'Other',").Append(SqlStr(tag)).Append(',').Append(SqlStr(tag)).Append(')');
+                    }
+                    ExecSql(conn, tx, sb.ToString());
+                    foreach (string tag in newGenres) validGenres.Add(tag);
                 }
 
                 // Insert books in one multi-row statement

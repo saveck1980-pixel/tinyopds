@@ -387,10 +387,11 @@ namespace TinyOPDS.Data
                                 // Insert genres with validation
                                 foreach (var genreTag in book.Genres)
                                 {
-                                    if (IsValidGenreTag(genreTag))
+                                    string normalizedGenre = Utils.NormalizeGenreTag(genreTag);
+                                    if (IsValidGenreTag(normalizedGenre))
                                     {
                                         ((IDbDataParameter)cmdInsertBookGenre.Parameters[0]).Value = bookIdVal;
-                                        ((IDbDataParameter)cmdInsertBookGenre.Parameters[1]).Value = DbStr(genreTag);
+                                        ((IDbDataParameter)cmdInsertBookGenre.Parameters[1]).Value = DbStr(normalizedGenre);
                                         cmdInsertBookGenre.ExecuteNonQuery();
                                     }
                                     else

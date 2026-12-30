@@ -411,7 +411,11 @@ namespace TinyOPDS.Parsers
         private void ParseTitleInfo(XElement titleInfo, Book book, string fileName)
         {
             // Genres
-            var genres = titleInfo.Elements(fb2Ns + "genre").Select(g => g.Value).ToList();
+            var genres = titleInfo.Elements(fb2Ns + "genre")
+                .Select(g => Utils.NormalizeGenreTag(g.Value))
+                .Where(g => !string.IsNullOrEmpty(g))
+                .Distinct()
+                .ToList();
             if (genres.Any())
             {
                 book.Genres = genres;
