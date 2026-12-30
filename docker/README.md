@@ -113,6 +113,9 @@ the `.inpx` file and archives to `/books` and set `TINYOPDS_INPXPATH`, for examp
   `/data/books.sqlite`; the first visit to a new page may take a few seconds, repeated visits are instant.
 - `p7zip-full` is included in the image for PPMd ZIP and 7z extraction, and libwebp for WebP covers. For very fast
   storage or many CPU cores, raise `TINYOPDS_ANNOTATION_CONCURRENCY` and `TINYOPDS_7ZIP_CONCURRENCY`.
+- Reimporting changed `.inp` files keeps cached annotations, `AddedDate` and download history of unchanged books;
+  unused authors/series/translators are removed and FTS is rebuilt. The initial import does not mark the whole
+  collection as "new books" — only books added by later imports get the current date.
 
 ### Password protection
 
@@ -161,6 +164,8 @@ OPDS и веб-сервер для домашней библиотеки (FB2, E
 Для коллекции INPX задайте `TINYOPDS_INPXPATH=/books/flibusta_fb2_local_v2.inpx`: метаданные импортируются из `.inpx` без сканирования архивов,
 аннотации догружаются из FB2/EPUB при первом показе и кешируются; архивы, скопированные позже, подхватываются без повторного импорта.
 Заголовки WebP декодируются через libwebp, для 7z/PPMd в образе есть `p7zip-full`.
+При переимпорте изменённых `.inp` кеш аннотаций, даты добавления и история скачиваний сохраняются; лишние авторы и серии удаляются.
+Первичный импорт не помечает всю коллекцию как новинки.
 Веб-интерфейс: `http://<адрес NAS>:8080/`, OPDS-каталог для читалок: `http://<адрес NAS>:8080/opds`.
 Если Docker Hub недоступен, тот же образ есть в `ghcr.io/sensboston/tinyopds`.
 Подробная инструкция для NAS: https://github.com/sensboston/tinyopds/wiki/Docker_ru

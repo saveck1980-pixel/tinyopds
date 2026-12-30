@@ -38,6 +38,9 @@ namespace TinyOPDS.Data
         public int SkippedInpFiles;
         public int RemovedBooks;
         public int MissingArchives;
+        public int RemovedOrphanAuthors;
+        public int RemovedOrphanSequences;
+        public int RemovedOrphanTranslators;
         public long ParsedLines;
         public TimeSpan Elapsed;
     }
@@ -45,6 +48,7 @@ namespace TinyOPDS.Data
     public static class InpxImporter
     {
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+        private static readonly DateTime InitialImportAddedDate = new DateTime(2000, 1, 1);
 
         private const string DefaultFieldMap = "authors:0,genres:1,title:2,series:3,seriesNo:4,fileName:5,size:6,libId:7,deleted:8,ext:9,date:10,lang:11,libRate:12,keywords:13";
 
@@ -168,6 +172,7 @@ namespace TinyOPDS.Data
 
                 if (changed.Count == 0 && removedInps.Count == 0)
                 {
+                    CleanupOrphansWithTriggers(conn, result, progress);
                     result.Elapsed = sw.Elapsed;
                     progress?.Invoke("INPX: catalog is up to date, nothing to import");
                     return result;
@@ -176,12 +181,19 @@ namespace TinyOPDS.Data
                 List<KeyValuePair<string, string>> savedIndexes = null;
                 List<KeyValuePair<string, string>> savedTriggers = null;
                 bool bulkSetupDone = false;
-                bool bulkRestored = false;
+                bool bulkIndexesRestored = false;
+                bool bulkTriggersRestored = false;
                 var affectedInpPaths = removedInps.Concat(changed.Select(e => e.FullName))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var changedInpPaths = changed.Select(e => e.FullName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                DateTime addedDateForNewBooks = firstImport ? InitialImportAddedDate : DateTime.Now;
 
                 try
                 {
+                    // Keep annotations and AddedDate of books from changed .inp files across the reimport
+                    SnapshotBookMetadata(conn, changedInpPaths);
+
                     if (bulkMode)
                     {
                         // Drop triggers first so deleting old rows doesn't run FTS triggers per row;
@@ -230,7 +242,7 @@ namespace TinyOPDS.Data
                     {
                         result.ProcessedInpFiles++;
                         progress?.Invoke(string.Format("INPX: importing {0} ({1} bytes)", inpEntry.FullName, inpEntry.Length));
-                        ImportInpEntry(conn, inpEntry, fieldMap, archives, libraryPath, validGenres, authorCache, seriesCache, result);
+                        ImportInpEntry(conn, inpEntry, fieldMap, archives, libraryPath, validGenres, authorCache, seriesCache, addedDateForNewBooks, result);
                         // Save fingerprint together with its last chunk (outside book transaction; one small write)
                         using (var cmd = conn.CreateCommand())
                         {
@@ -244,22 +256,42 @@ namespace TinyOPDS.Data
                     }
                     if (bulkMode)
                     {
-                        RestoreBulkObjects(conn, savedIndexes, savedTriggers);
-                        bulkRestored = true;
+                        // Restore indexes while triggers are still dropped: orphan cleanup and FTS
+                        // rebuild can then work without per-row trigger overhead.
+                        RestoreBulkObjects(conn, savedIndexes, null);
+                        bulkIndexesRestored = true;
+                        RestoreBookMetadata(conn, changedInpPaths);
+                        RemoveOrphanMetadata(conn, result);
                         RebuildFts(conn);
-                        progress?.Invoke("INPX: indexes/triggers restored, FTS rebuilt, running ANALYZE...");
+                        RestoreBulkObjects(conn, null, savedTriggers);
+                        bulkTriggersRestored = true;
+                        progress?.Invoke(string.Format(
+                            "INPX: indexes/triggers restored, FTS rebuilt, orphans removed ({0} authors, {1} series, {2} translators), running ANALYZE...",
+                            result.RemovedOrphanAuthors, result.RemovedOrphanSequences, result.RemovedOrphanTranslators));
                         using (var cmd = conn.CreateCommand())
                         {
                             cmd.CommandText = "ANALYZE";
                             cmd.ExecuteNonQuery();
                         }
                     }
+                    else
+                    {
+                        RestoreBookMetadata(conn, changedInpPaths);
+                        CleanupOrphansWithTriggers(conn, result, progress);
+                    }
                 }
                 catch
                 {
-                    if (bulkSetupDone && !bulkRestored)
+                    if (bulkSetupDone)
                     {
-                        try { RestoreBulkObjects(conn, savedIndexes, savedTriggers); } catch { }
+                        if (!bulkIndexesRestored)
+                        {
+                            try { RestoreBulkObjects(conn, savedIndexes, null); } catch { }
+                        }
+                        if (!bulkTriggersRestored)
+                        {
+                            try { RestoreBulkObjects(conn, null, savedTriggers); } catch { }
+                        }
                     }
                     throw;
                 }
@@ -417,6 +449,102 @@ namespace TinyOPDS.Data
             return fileFull.Replace('\\', '/');
         }
 
+        private static void SnapshotBookMetadata(IDbConnection conn, List<string> changedInpPaths)
+        {
+            if (changedInpPaths == null || changedInpPaths.Count == 0) return;
+            string inList = string.Join(",", changedInpPaths.Select(SqlStr));
+            using (var tx = conn.BeginTransaction())
+            {
+                ExecSql(conn, tx,
+                    "CREATE TEMP TABLE IF NOT EXISTS ReimportBooksCache (" +
+                    "FileName TEXT PRIMARY KEY, Annotation TEXT, AnnotationResolved INTEGER NOT NULL, AddedDate INTEGER NOT NULL)");
+                ExecSql(conn, tx, "DELETE FROM ReimportBooksCache");
+                ExecSql(conn, tx,
+                    "INSERT OR REPLACE INTO ReimportBooksCache(FileName, Annotation, AnnotationResolved, AddedDate) " +
+                    "SELECT FileName, Annotation, COALESCE(AnnotationResolved, 1), AddedDate FROM Books " +
+                    "WHERE InpFile IN (" + inList + ")");
+                ExecSql(conn, tx,
+                    "CREATE TEMP TABLE IF NOT EXISTS ReimportDownloadsCache (" +
+                    "BookID TEXT NOT NULL, DownloadDate INTEGER NOT NULL, DownloadType TEXT NOT NULL, Format TEXT, ClientInfo TEXT)");
+                ExecSql(conn, tx, "DELETE FROM ReimportDownloadsCache");
+                ExecSql(conn, tx,
+                    "INSERT INTO ReimportDownloadsCache(BookID, DownloadDate, DownloadType, Format, ClientInfo) " +
+                    "SELECT d.BookID, d.DownloadDate, d.DownloadType, d.Format, d.ClientInfo FROM Downloads d " +
+                    "INNER JOIN Books b ON b.ID = d.BookID WHERE b.InpFile IN (" + inList + ")");
+                tx.Commit();
+            }
+        }
+
+        private static void RestoreBookMetadata(IDbConnection conn, List<string> changedInpPaths)
+        {
+            if (changedInpPaths == null || changedInpPaths.Count == 0) return;
+            string inList = string.Join(",", changedInpPaths.Select(SqlStr));
+            using (var tx = conn.BeginTransaction())
+            {
+                ExecSql(conn, tx,
+                    "UPDATE Books SET " +
+                    "Annotation = (SELECT c.Annotation FROM ReimportBooksCache c WHERE c.FileName = Books.FileName), " +
+                    "AnnotationResolved = (SELECT c.AnnotationResolved FROM ReimportBooksCache c WHERE c.FileName = Books.FileName), " +
+                    "AddedDate = (SELECT c.AddedDate FROM ReimportBooksCache c WHERE c.FileName = Books.FileName) " +
+                    "WHERE InpFile IN (" + inList + ") AND FileName IN (SELECT FileName FROM ReimportBooksCache)");
+                ExecSql(conn, tx,
+                    "INSERT INTO Downloads(BookID, DownloadDate, DownloadType, Format, ClientInfo) " +
+                    "SELECT c.BookID, c.DownloadDate, c.DownloadType, c.Format, c.ClientInfo FROM ReimportDownloadsCache c " +
+                    "WHERE EXISTS (SELECT 1 FROM Books b WHERE b.ID = c.BookID)");
+                ExecSql(conn, tx, "DROP TABLE IF EXISTS temp.ReimportBooksCache");
+                ExecSql(conn, tx, "DROP TABLE IF EXISTS temp.ReimportDownloadsCache");
+                tx.Commit();
+            }
+        }
+
+        private static bool HasOrphans(IDbConnection conn)
+        {
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText =
+                    "SELECT (" +
+                    "SELECT COUNT(*) FROM Authors a WHERE NOT EXISTS (SELECT 1 FROM BookAuthors ba WHERE ba.AuthorID = a.ID)" +
+                    ") + (" +
+                    "SELECT COUNT(*) FROM Sequences s WHERE NOT EXISTS (SELECT 1 FROM BookSequences bs WHERE bs.SequenceID = s.ID)" +
+                    ") + (" +
+                    "SELECT COUNT(*) FROM Translators t WHERE NOT EXISTS (SELECT 1 FROM BookTranslators bt WHERE bt.TranslatorID = t.ID)" +
+                    ")";
+                return Convert.ToInt64(cmd.ExecuteScalar() ?? 0) > 0;
+            }
+        }
+
+        private static void RemoveOrphanMetadata(IDbConnection conn, InpxImportResult result)
+        {
+            using (var tx = conn.BeginTransaction())
+            {
+                result.RemovedOrphanAuthors += ExecSql(conn, tx,
+                    "DELETE FROM Authors WHERE NOT EXISTS (SELECT 1 FROM BookAuthors ba WHERE ba.AuthorID = Authors.ID)");
+                result.RemovedOrphanSequences += ExecSql(conn, tx,
+                    "DELETE FROM Sequences WHERE NOT EXISTS (SELECT 1 FROM BookSequences bs WHERE bs.SequenceID = Sequences.ID)");
+                result.RemovedOrphanTranslators += ExecSql(conn, tx,
+                    "DELETE FROM Translators WHERE NOT EXISTS (SELECT 1 FROM BookTranslators bt WHERE bt.TranslatorID = Translators.ID)");
+                tx.Commit();
+            }
+        }
+
+        private static void CleanupOrphansWithTriggers(IDbConnection conn, InpxImportResult result, Action<string> progress)
+        {
+            if (!HasOrphans(conn)) return;
+            var savedTriggers = SaveAndDrop(conn, "trigger", "Authors", "Sequences");
+            try
+            {
+                RemoveOrphanMetadata(conn, result);
+                RebuildFts(conn);
+                progress?.Invoke(string.Format(
+                    "INPX: removed orphans ({0} authors, {1} series, {2} translators) and rebuilt FTS",
+                    result.RemovedOrphanAuthors, result.RemovedOrphanSequences, result.RemovedOrphanTranslators));
+            }
+            finally
+            {
+                RestoreBulkObjects(conn, null, savedTriggers);
+            }
+        }
+
         private static void DeleteBooksForInpFiles(IDbConnection conn, List<string> affectedPaths,
             List<string> removedInps, InpxImportResult result)
         {
@@ -463,7 +591,7 @@ namespace TinyOPDS.Data
         private static void ImportInpEntry(IDbConnection conn, ZipArchiveEntry inpEntry, FieldMap fieldMap,
             Dictionary<string, string> archives, string libraryPath, HashSet<string> validGenres,
             Dictionary<string, long> authorCache, Dictionary<string, long> seriesCache,
-            InpxImportResult result)
+            DateTime addedDate, InpxImportResult result)
         {
             string inpName = inpEntry.FullName;
             string stem = Path.GetFileNameWithoutExtension(inpName);
@@ -477,7 +605,6 @@ namespace TinyOPDS.Data
 
             byte[] data = ReadEntryBytes(inpEntry);
             string text = DecodeText(data, inpName);
-            DateTime importDate = DateTime.Now;
 
             const int chunkSize = 3000;
             var chunk = new List<InpxBookRow>(chunkSize);
@@ -577,21 +704,21 @@ namespace TinyOPDS.Data
                     chunk.Add(row);
                     if (chunk.Count >= chunkSize)
                     {
-                        FlushInpxChunk(conn, chunk, authorCache, seriesCache, importDate, result);
+                        FlushInpxChunk(conn, chunk, authorCache, seriesCache, addedDate, result);
                         chunk.Clear();
                     }
                 }
             }
             if (chunk.Count > 0)
             {
-                FlushInpxChunk(conn, chunk, authorCache, seriesCache, importDate, result);
+                FlushInpxChunk(conn, chunk, authorCache, seriesCache, addedDate, result);
                 chunk.Clear();
             }
         }
 
         private static void FlushInpxChunk(IDbConnection conn, List<InpxBookRow> chunk,
             Dictionary<string, long> authorCache, Dictionary<string, long> seriesCache,
-            DateTime importDate, InpxImportResult result)
+            DateTime addedDate, InpxImportResult result)
         {
             // Collect new authors and series for this chunk
             var newAuthors = new Dictionary<string, AuthorInfo>(StringComparer.OrdinalIgnoreCase);
@@ -703,7 +830,7 @@ namespace TinyOPDS.Data
                         .Append(SqlStr(book.Language)).Append(',')
                         .Append(bkDate).Append(',').Append(bkDate).Append(",''")
                         .Append(',').Append(book.Size).Append(',')
-                        .Append(importDate.ToBinary()).Append(",0,NULL,NULL,NULL,")
+                        .Append(addedDate.ToBinary()).Append(",0,NULL,NULL,NULL,")
                         .Append(SqlStr(book.InpFile)).Append(",0)");
                 }
                 int inserted = ExecSql(conn, tx, sbBooks.ToString());
